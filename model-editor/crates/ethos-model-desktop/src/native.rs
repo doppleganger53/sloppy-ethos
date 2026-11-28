@@ -1,5 +1,5 @@
 use crate::point_editor::{encode_rows, PointEditor};
-use crate::sensor_dialogs::{self, DeleteDialog, DependencyDialog, SensorForm};
+use crate::sensor_dialogs::{self, DeleteDialog, DependencyDialog, PasteDialog, SensorForm};
 use crate::session::{section_label, OpenModel, Row, Session, Target, View};
 use native_windows_gui as nwg;
 use std::cell::{Cell, RefCell};
@@ -194,6 +194,7 @@ pub struct App {
     point_path: RefCell<Option<String>>,
     sensor_form: SensorForm,
     delete_dialog: DeleteDialog,
+    paste_dialog: PasteDialog,
     dependency_dialog: DependencyDialog,
     dependencies_item: nwg::MenuItem,
     object_menu: nwg::Menu,
@@ -240,6 +241,7 @@ impl App {
         let app = Rc::new(Self {
             sensor_form: SensorForm::build(&c.window)?,
             delete_dialog: DeleteDialog::build(&c.window)?,
+            paste_dialog: PasteDialog::build(&c.window)?,
             dependency_dialog: DependencyDialog::build(&c.window)?,
             dependencies_item,
             object_menu,
@@ -276,6 +278,7 @@ impl App {
         for dialog in [
             &app.sensor_form.window,
             &app.delete_dialog.window,
+            &app.paste_dialog.window,
             &app.dependency_dialog.window,
         ] {
             let weak = Rc::downgrade(&app);
@@ -452,25 +455,28 @@ impl App {
     }
 
     fn copy_sensor(&self) {
-        let Some(Target::Sensor(slot)) = self.target() else {
-            return;
-        };
-        let result = self.session.borrow_mut().copy_sensor(slot);
+        let selection = self.selected_sensors();
+        let result = self.session.borrow_mut().copy_sensors(&selection);
         match result {
             Ok(()) => {
                 self.c.sensor_paste.set_enabled(true);
                 self.c
                     .status
-                    .set_text("Sensor copied. Choose Paste to create a separate entry.");
+                    .set_text(&format!("Copied {} sensor row(s).", selection.len()));
             }
             Err(error) => self.error(&error),
         }
     }
 
     fn paste_sensor(&self) {
-        let result = self.session.borrow_mut().paste_sensor();
+        if let Some((count, physical, application)) = self.session.borrow().copied_group() {
+            self.paste_dialog
+                .open(&self.c.window, count, physical, application);
+            return;
+        }
+        let result = self.session.borrow_mut().paste_sensors(None);
         match result {
-            Ok(()) => {
+            Ok(_) => {
                 self.refresh_staging();
                 self.c.status.set_text("Sensor pasted. Change its S.Port key before saving if it matches another entry.");
             }
@@ -529,6 +535,7 @@ impl App {
         let form = &self.sensor_form;
         let deletion = &self.delete_dialog;
         let deps = &self.dependency_dialog;
+        let paste = &self.paste_dialog;
         let close = match event {
             E::OnWindowClose => {
                 if let nwg::EventData::OnWindowClose(action) = data {
@@ -538,11 +545,28 @@ impl App {
                     &form.window
                 } else if source == deletion.window.handle {
                     &deletion.window
+                } else if source == paste.window.handle {
+                    &paste.window
                 } else if source == deps.window.handle {
                     &deps.window
                 } else {
                     return;
                 }
+            }
+            E::OnButtonClick if source == paste.close.handle => &paste.window,
+            E::OnButtonClick if source == paste.apply.handle => {
+                let result = self
+                    .session
+                    .borrow_mut()
+                    .paste_sensors(Some((&paste.physical.text(), &paste.application.text())));
+                match result {
+                    Ok(selection) => self.refresh_sensor_selection(&selection),
+                    Err(error) => {
+                        paste.feedback.set_text(&error);
+                        return;
+                    }
+                }
+                &paste.window
             }
             E::OnButtonClick if source == form.close.handle => &form.window,
             E::OnButtonClick if source == deletion.close.handle => &deletion.window,
@@ -818,6 +842,13 @@ impl App {
             c.sensor_delete
                 .set_enabled(!self.selected_sensors().is_empty());
         }
+        if *self.view.borrow() == View::Telemetry {
+            let selection = self.selected_sensors();
+            if selection.len() > 1 {
+                self.group_edit_controls(&s, &selection);
+                return;
+            }
+        }
         let is_draft = matches!(target, Some(Target::Draft(_)));
         let is_field = matches!(target, Some(Target::Field(_)));
         let point_field = match &target {
@@ -850,10 +881,17 @@ impl App {
                         (true, false) => concat!("Physical ID is editable. ",
                             "No replacement Application ID has been verified for this sensor family."),
                         (false, true) => "Application ID is editable. Physical ID is read only.",
-                        (true, true) => "Edit the sensor IDs in hexadecimal, then choose Stage change.",
+                        (true, true) => {
+                            if let Some(range) = s.application_range(*slot) {
+                                c.status.set_text(&format!("Application ID {:04X}–{:04X}. Enter hexadecimal IDs.", range.start(), range.end()));
+                            }
+                            ""
+                        },
                         (false, false) => "Both sensor IDs are read only.",
                     };
-                    c.status.set_text(help);
+                    if !help.is_empty() {
+                        c.status.set_text(help);
+                    }
                     permissions
                 } else {
                     (false, false)
@@ -955,7 +993,67 @@ impl App {
             self.error(&e);
         }
     }
+    fn group_edit_controls(&self, session: &Session, selection: &[Target]) {
+        let c = &self.c;
+        let shared = session.group_ids(selection);
+        c.sensor_copy.set_enabled(shared.is_ok());
+        c.first_label.set_text("Physical ID (hex)");
+        c.first.set_size(140, 27);
+        c.second_label.set_visible(true);
+        c.second.set_visible(true);
+        c.stage.set_text("Stage change");
+        c.inspect.set_enabled(false);
+        c.undo
+            .set_enabled(selection.iter().any(|target| session.has_edit(target)));
+        match shared {
+            Ok((physical, application)) => {
+                let mut ranges = selection.iter().map(|target| match target {
+                    Target::Sensor(slot) => session.application_range(*slot),
+                    _ => None,
+                });
+                let range = ranges
+                    .next()
+                    .flatten()
+                    .filter(|first| ranges.all(|next| next.as_ref() == Some(first)));
+                c.first.set_text(&format!("{physical:02X}"));
+                c.second.set_text(&format!("{application:04X}"));
+                c.first.set_enabled(true);
+                c.second.set_enabled(range.is_some());
+                c.stage.set_enabled(true);
+                let help = range.map_or("Application ID is read only.".into(), |range| {
+                    format!("Application ID {:04X}–{:04X}.", range.start(), range.end())
+                });
+                c.status
+                    .set_text(&format!("{} sensors selected. {help}", selection.len()));
+            }
+            Err(error) => {
+                c.first.set_text("");
+                c.second.set_text("");
+                c.first.set_enabled(false);
+                c.second.set_enabled(false);
+                c.stage.set_enabled(false);
+                c.status
+                    .set_text(&format!("{} rows selected. {error}", selection.len()));
+            }
+        }
+    }
+
     fn stage_selected(&self) {
+        if *self.view.borrow() == View::Telemetry {
+            let selection = self.selected_sensors();
+            if selection.len() > 1 {
+                let result = self.session.borrow_mut().stage_group(
+                    &selection,
+                    &self.c.first.text(),
+                    &self.c.second.text(),
+                );
+                match result {
+                    Ok(()) => self.refresh_sensor_selection(&selection),
+                    Err(error) => self.error(&error),
+                }
+                return;
+            }
+        }
         if let Some(Target::Field(path)) = self.target() {
             let s = self.session.borrow();
             if let Some(field) = s.point_field(&path) {
@@ -998,7 +1096,42 @@ impl App {
         self.navigation(view);
         self.c.search.set_text(&query);
     }
+    fn refresh_sensor_selection(&self, selection: &[Target]) {
+        self.refresh_staging();
+        let contains_all = selection.iter().all(|target| {
+            self.rows
+                .borrow()
+                .iter()
+                .any(|row| row.target.as_ref() == Some(target))
+        });
+        if !contains_all {
+            self.c.search.set_text("");
+        }
+        self.busy.set(true);
+        for (index, row) in self.rows.borrow().iter().enumerate() {
+            if row
+                .target
+                .as_ref()
+                .is_some_and(|target| selection.contains(target))
+            {
+                self.c.table.select_item(index, true);
+            }
+        }
+        self.busy.set(false);
+        self.edit_controls();
+    }
+
     fn undo_selected(&self) {
+        if *self.view.borrow() == View::Telemetry {
+            let selection = self.selected_sensors();
+            if selection.len() > 1 {
+                for target in &selection {
+                    self.session.borrow_mut().remove(target);
+                }
+                self.refresh_sensor_selection(&selection);
+                return;
+            }
+        }
         if let Some(t) = self.target() {
             self.session.borrow_mut().remove(&t);
             let view = self.view.borrow().clone();

@@ -147,7 +147,7 @@ pub struct Session {
     structural_changes: Vec<Change>,
     drafts: BTreeMap<usize, SensorDraft>,
     next_draft: usize,
-    clipboard: Option<SensorCopy>,
+    clipboard: Option<(Vec<SensorCopy>, Option<(u8, u16)>)>,
     pub unsaved: bool,
     pub last_export: Option<PathBuf>,
 }
@@ -500,7 +500,63 @@ impl Session {
         (editable("physical_id"), editable("application_id"))
     }
 
+    pub fn application_range(&self, slot: usize) -> Option<std::ops::RangeInclusive<u16>> {
+        self.current
+            .as_ref()?
+            .model
+            .sensors()
+            .iter()
+            .find(|s| s.slot == slot)?
+            .application_id_range()
+    }
+
+    pub fn group_ids(&self, selection: &[Target]) -> Result<(u8, u16), String> {
+        let ids = |target: &Target| match target {
+            Target::Sensor(slot) => self.ids(*slot),
+            _ => None,
+        };
+        let shared = selection.first().and_then(ids);
+        shared
+            .filter(|_| selection.iter().all(|target| ids(target) == shared))
+            .ok_or_else(|| "Select S.Port rows with matching Physical and Application IDs.".into())
+    }
+
+    pub fn stage_group(
+        &mut self,
+        selection: &[Target],
+        physical: &str,
+        application: &str,
+    ) -> Result<(), String> {
+        self.group_ids(selection)?;
+        let edits = selection
+            .iter()
+            .map(|target| {
+                let Target::Sensor(slot) = target else {
+                    unreachable!("validated S.Port selection")
+                };
+                self.prepare_id_edit(*slot, physical, application)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        for edit in edits {
+            self.stage_id_edit(edit);
+        }
+        self.unsaved = self.has_edits();
+        Ok(())
+    }
+
     pub fn stage(&mut self, slot: usize, physical: &str, application: &str) -> Result<(), String> {
+        let edit = self.prepare_id_edit(slot, physical, application)?;
+        self.stage_id_edit(edit);
+        self.unsaved = self.has_edits();
+        Ok(())
+    }
+
+    fn prepare_id_edit(
+        &self,
+        slot: usize,
+        physical: &str,
+        application: &str,
+    ) -> Result<Edit, String> {
         let model = &self.current.as_ref().ok_or("Open a model first.")?.model;
         let sensor = model
             .sensors()
@@ -521,18 +577,32 @@ impl Session {
         } else {
             sensor.application_id
         };
-        let edit = Edit {
+        if application_id != sensor.application_id {
+            let range = sensor
+                .application_id_range()
+                .ok_or("Application ID is read only.")?;
+            if !range.contains(&application_id) {
+                return Err(format!(
+                    "{}: Application ID must be between {:04X} and {:04X}.",
+                    sensor.name,
+                    range.start(),
+                    range.end()
+                ));
+            }
+        }
+        Ok(Edit {
             slot,
             physical_id: (physical_id as u8 != sensor.physical_id).then_some(physical_id as u8),
             application_id: (application_id != sensor.application_id).then_some(application_id),
-        };
+        })
+    }
+
+    fn stage_id_edit(&mut self, edit: Edit) {
         if edit.physical_id.is_none() && edit.application_id.is_none() {
-            self.pending.remove(&slot);
+            self.pending.remove(&edit.slot);
         } else {
-            self.pending.insert(slot, edit);
+            self.pending.insert(edit.slot, edit);
         }
-        self.unsaved = self.has_edits();
-        Ok(())
     }
 
     pub fn field(&self, path: &str) -> Option<&Field> {
@@ -842,12 +912,23 @@ impl Session {
         Ok(())
     }
 
-    pub fn copy_sensor(&mut self, slot: usize) -> Result<(), String> {
-        self.clipboard = Some(
-            self.edited_model()?
-                .copy_sensor(slot)
-                .map_err(|e| e.to_string())?,
-        );
+    pub fn copy_sensors(&mut self, selection: &[Target]) -> Result<(), String> {
+        let group = if selection.len() > 1 {
+            Some(self.group_ids(selection)?)
+        } else {
+            None
+        };
+        let (model, pending, _) = self.review_pending()?;
+        let slots = Self::selected_sensors(selection, &pending)?;
+        if slots.len() != selection.len() || slots.is_empty() {
+            return Err("Select available telemetry sensors to copy.".into());
+        }
+        let copies = slots
+            .into_iter()
+            .map(|slot| model.copy_sensor(slot))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        self.clipboard = Some((copies, group));
         Ok(())
     }
 
@@ -855,24 +936,49 @@ impl Session {
         self.clipboard.is_some()
     }
 
-    pub fn paste_sensor(&mut self) -> Result<(), String> {
-        let model = self
-            .edited_model()?
-            .paste_sensor(self.clipboard.as_ref().ok_or("Copy a sensor first.")?)
+    pub fn copied_group(&self) -> Option<(usize, u8, u16)> {
+        let (copies, ids) = self.clipboard.as_ref()?;
+        ids.map(|(physical, application)| (copies.len(), physical, application))
+    }
+
+    pub fn paste_sensors(&mut self, ids: Option<(&str, &str)>) -> Result<Vec<Target>, String> {
+        let (copies, _) = self.clipboard.as_ref().ok_or("Copy a sensor first.")?;
+        let ids = ids
+            .map(|(physical, application)| -> Result<_, String> {
+                let physical = parse_hex(physical, 2, "Physical ID")? as u8;
+                let application = parse_hex(application, 4, "Application ID")?;
+                Ok((physical, application))
+            })
+            .transpose()?;
+        // Apply all copies to a temporary model before changing the session.
+        let (mut model, pending, _) = self.review_pending()?;
+        let first = model.telemetry_paths().len();
+        for sensor in copies {
+            model = if let Some((physical, application)) = ids {
+                model.paste_sensor(
+                    &sensor
+                        .with_ids(physical, application)
+                        .map_err(|e| e.to_string())?,
+                )
+            } else {
+                model.paste_sensor(sensor)
+            }
             .map_err(|e| e.to_string())?;
-        let slot = model.telemetry_paths().len() - 1;
-        let name = model
-            .field(&format!("telemetry.sensors[{slot}].name"))
-            .map(|f| f.value.clone())
-            .unwrap_or_default();
-        self.apply_structure(
-            model,
-            vec![Change {
+        }
+        let slots = first..first + copies.len();
+        let changes = slots
+            .clone()
+            .map(|slot| Change {
                 path: format!("Pasted telemetry sensor [{slot}]"),
                 before: String::new(),
-                after: name,
-            }],
-        )
+                after: model
+                    .field(&format!("telemetry.sensors[{slot}].name"))
+                    .map(|f| f.value.clone())
+                    .unwrap_or_default(),
+            })
+            .collect();
+        self.apply_reviewed_structure(model, pending, changes)?;
+        Ok(slots.map(Target::Sensor).collect())
     }
 
     fn selected_sensors(selection: &[Target], pending: &[Change]) -> Result<Vec<usize>, String> {
@@ -1074,14 +1180,42 @@ mod tests {
     }
 
     #[test]
+    fn bulk_validation_leaves_pending_edits_and_clipboard_intact() {
+        let mut session = Session::default();
+        session.open(&fixture("xact-matrix.bin"), None).unwrap();
+        let group: Vec<_> = (0..6).map(Target::Sensor).collect();
+        let mixed = [Target::Sensor(0), Target::Sensor(6)];
+        session.copy_sensors(&group).unwrap();
+        assert!(session.copy_sensors(&mixed).is_err());
+        assert_eq!(session.copied_group(), Some((6, 3, 0x6800)));
+        assert!(session.stage_group(&group, "04", "6810").is_err());
+        assert!(session.stage_group(&mixed, "04", "6804").is_err());
+        assert!(session.stage(0, "03", "6810").is_err());
+        assert!(session.paste_sensors(Some(("04", "6810"))).is_err());
+        assert!(!session.has_edits());
+        assert_eq!(session.model().unwrap().sensors().len(), 96);
+        session.stage_group(&group, "03", "6804").unwrap();
+        assert_eq!(session.pending.len(), 6);
+        for target in &group {
+            session.remove(target);
+        }
+        assert!(!session.has_edits());
+        let pasted = session.paste_sensors(Some(("04", "680F"))).unwrap();
+        assert_eq!(pasted, (96..102).map(Target::Sensor).collect::<Vec<_>>());
+        assert_eq!(session.ids(0), Some((3, 0x6800)));
+        assert_eq!(session.ids(96), Some((4, 0x680f)));
+        assert!(session.export_warnings().unwrap().is_empty());
+    }
+
+    #[test]
     fn mixes_loaded_pasted_and_blank_selections_then_reopens_the_export() {
         let mut session = Session::default();
         let original = fixture("layout-references.bin");
         session.open(&original, None).unwrap();
         let blank = session.add_draft();
         assert!(session.preview().unwrap_err().contains("Routing"));
-        session.copy_sensor(0).unwrap();
-        session.paste_sensor().unwrap();
+        session.copy_sensors(&[Target::Sensor(0)]).unwrap();
+        session.paste_sensors(None).unwrap();
         assert!(session.preview().is_err());
         let selection = [Target::Draft(blank), Target::Sensor(1), Target::Sensor(2)];
         let preview = session.deletion_preview(&selection, true).unwrap();

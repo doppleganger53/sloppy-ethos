@@ -293,7 +293,21 @@ const bitmaps = [
 print("FX",tostring(model.bitmap()))`), readback:{bitmap},
 }));
 
+function xactMatrix(id, shift, compare) {
+  return {
+    id, compare, description: "Save all 16 XACT Application IDs with the six supported Sub-IDs.",
+    fixture: tool(`for i=0,15 do
+  for _,sub in ipairs({0,1,2,4,5,6}) do
+    local row=assert(model.createSensor({type=SENSOR_TYPE_SPORT,appId=0x6800+((i+${shift})%16),subId=sub,band=1,physId=3}))
+    row:name(string.format("Probe%04X%d",0x6800+i,sub))
+    print("FX",row:name(),row:module(),row:band(),row:subId(),row:physId(),row:appId())
+  end
+end`),
+  };
+}
+
 module.exports = { cases: [...cases, ...structureCases, ...extraCases, extraServo, outputLimits,
+  xactMatrix("xact-matrix", 0, "default"), xactMatrix("xact-matrix-remap", 1, "xact-matrix"),
   ...require('./curves.cjs').curveCases(tool), ...require('./logic.cjs').logicCases,
   mixedTelemetry('mixed-telemetry-before', false), mixedTelemetry('mixed-telemetry-after', true),
   ...require('./variables.cjs').variableCases, ...require('./categories.cjs').categoryCases(tool),

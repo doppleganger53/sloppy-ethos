@@ -489,10 +489,10 @@ impl Model {
                     (vec![v as u8], format!("{v:02X}"))
                 } else if path.ends_with(".application_id") {
                     let v = hex(&proposal.value, 4, path)?;
-                    let servo_family = 0x6800..=0x6803;
                     if v != sensor.application_id
-                        && !(servo_family.contains(&sensor.application_id)
-                            && servo_family.contains(&v))
+                        && !sensor
+                            .application_id_range()
+                            .is_some_and(|range| range.contains(&v))
                     {
                         return Err(Error::Invalid(format!("{path}: changing {:04X} to {v:04X} has no verified same-meaning sensor encoding",sensor.application_id)));
                     }

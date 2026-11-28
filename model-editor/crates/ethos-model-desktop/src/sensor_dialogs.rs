@@ -132,6 +132,72 @@ impl SensorForm {
     }
 }
 
+pub struct PasteDialog {
+    pub window: nwg::Window,
+    pub physical: nwg::TextInput,
+    pub application: nwg::TextInput,
+    pub apply: nwg::Button,
+    pub close: nwg::Button,
+    pub feedback: nwg::Label,
+    _labels: Vec<nwg::Label>,
+}
+
+impl PasteDialog {
+    pub fn build(owner: &nwg::Window) -> Result<Self, nwg::NwgError> {
+        let window = window(
+            owner,
+            "Paste telemetry sensors",
+            (500, 260),
+            nwg::WindowFlags::empty(),
+        )?;
+        let mut feedback = nwg::Label::default();
+        nwg::Label::builder()
+            .parent(&window)
+            .position((14, 88))
+            .size((462, 60))
+            .build(&mut feedback)?;
+        let mut labels = Vec::new();
+        let mut inputs = [nwg::TextInput::default(), nwg::TextInput::default()];
+        for ((title, y), input) in [("Physical ID (hex)", 14), ("Application ID (hex)", 50)]
+            .into_iter()
+            .zip(&mut inputs)
+        {
+            let mut label = nwg::Label::default();
+            nwg::Label::builder()
+                .parent(&window)
+                .position((14, y))
+                .size((210, 28))
+                .text(title)
+                .build(&mut label)?;
+            labels.push(label);
+            nwg::TextInput::builder()
+                .parent(&window)
+                .position((230, y))
+                .size((246, 28))
+                .build(input)?;
+        }
+        let [physical, application] = inputs;
+        Ok(Self {
+            apply: button(&window, "Paste group", (220, 162))?,
+            close: button(&window, "Cancel", (352, 162))?,
+            window,
+            physical,
+            application,
+            feedback,
+            _labels: labels,
+        })
+    }
+
+    pub fn open(&self, owner: &nwg::Window, count: usize, physical: u8, application: u16) {
+        self.physical.set_text(&format!("{physical:02X}"));
+        self.application.set_text(&format!("{application:04X}"));
+        self.feedback
+            .set_text(&format!("Paste {count} sensors with these IDs."));
+        show(owner, &self.window);
+        self.physical.set_focus();
+    }
+}
+
 pub struct DeleteDialog {
     pub window: nwg::Window,
     pub cascade: nwg::CheckBox,

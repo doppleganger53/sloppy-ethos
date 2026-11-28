@@ -11,6 +11,7 @@ mod prefix;
 mod radio;
 mod sections_after;
 mod sensor_edit;
+mod sport_catalog;
 mod trainer;
 mod trims;
 mod variables;
@@ -211,6 +212,10 @@ pub struct Sensor {
 }
 
 impl Sensor {
+    pub fn application_id_range(&self) -> Option<std::ops::RangeInclusive<u16>> {
+        sport_catalog::application_range(self.application_id, self.sub_id)
+    }
+
     fn key(&self) -> (u8, u8, u8, u8, u8, u16) {
         (
             self.module,

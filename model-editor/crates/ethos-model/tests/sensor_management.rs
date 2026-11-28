@@ -221,3 +221,41 @@ fn calculated_and_diy_records_can_be_removed_and_lua_blocks_unsafe_renumbering()
         .any(|text| text.contains("lua")));
     assert!(lua.delete_sensors(&[0], true).is_err());
 }
+
+#[test]
+fn xact_address_matrix_matches_independent_firmware_and_supports_new_entries() {
+    let model = load("xact-matrix");
+    assert_eq!(model.sensors().len(), 96);
+    let edits: Vec<_> = model
+        .sensors()
+        .iter()
+        .map(|sensor| Edit {
+            slot: sensor.slot,
+            physical_id: None,
+            application_id: Some(0x6800 + (sensor.application_id + 1) % 16),
+        })
+        .collect();
+    let bytes = model.serialize_fields(&edits, &[]).unwrap();
+    assert_eq!(bytes, load("xact-matrix-remap").to_bytes());
+    let original = model.to_bytes();
+    assert!(original
+        .iter()
+        .zip(&bytes)
+        .enumerate()
+        .all(|(offset, (a, b))| a == b
+            || (14..16).contains(&offset)
+            || model
+                .sensors()
+                .iter()
+                .any(|s| (s.range.start + 6..s.range.start + 8).contains(&offset))));
+    for id in ["6804", "6805", "6807", "6808", "6809", "680F"] {
+        let draft = SensorDraft {
+            values: ["XACT position", "0", "1", "0", "4", "04", id].map(str::to_owned),
+        };
+        let seed = load("throttle-after");
+        let added = seed.append_sensor(&draft).unwrap();
+        let row = added.sensors().last().unwrap();
+        assert_eq!(format!("{:04X}", row.application_id), id);
+        assert_eq!(row.sub_id, 4);
+    }
+}

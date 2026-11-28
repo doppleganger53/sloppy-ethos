@@ -451,6 +451,70 @@ def exercise_sensor_management(launch, cli, package, scratch, env, runtime):
     close_editor(window)
 
 
+def exercise_bulk_telemetry(launch, cli, package, scratch, env):
+    source = package / "fixtures" / "xact-matrix.bin"
+    app, window = launch(source)
+    window.wait("visible", timeout=15)
+    table = window.child_window(class_name="SysListView32").wrapper_object()
+    tree = window.child_window(class_name="SysTreeView32").wrapper_object()
+    select_section(tree, "Telemetry IDs")
+    search, physical, application = sorted(window.descendants(class_name="Edit"),
+        key=lambda e: (e.rectangle().top, e.rectangle().left))
+    for index in (0, 6):
+        table.get_item(index).select()
+    stage = window.child_window(title="Stage change", class_name="Button")
+    copy = window.child_window(title="Copy", class_name="Button")
+    assert not stage.is_enabled() and not copy.is_enabled()
+
+    search.set_edit_text("6800")
+    # The fixture names carry their original IDs, so the filtered rows remain visible after staging.
+    wait_for(table.item_count, lambda n: n == 6, "filter XACT group")
+    for index in range(6):
+        table.get_item(index).select()
+    assert stage.is_enabled() and copy.is_enabled()
+    physical.set_edit_text("04")
+    application.set_edit_text("680F")
+    press_button(window, "Stage change")
+    assert all(row[1:3] == ["04", "680F"] for row in rows(table))
+    press_button(window, "Undo staged")
+    assert all(row[1:3] == ["03", "6800"] for row in rows(table))
+    press_button(window, "Copy")
+    press_button(window, "Paste")
+    paste = app.window(title="Paste telemetry sensors", visible_only=False)
+    paste.wait("visible", timeout=10)
+    entries = sorted(paste.descendants(class_name="Edit"), key=lambda e: e.rectangle().top)
+    assert [e.window_text() for e in entries] == ["03", "6800"]
+    press_button(paste, "Cancel")
+    paste.wait_not("visible", timeout=10)
+    assert table.item_count() == 6
+    press_button(window, "Paste")
+    entries[0].set_edit_text("04")
+    entries[1].set_edit_text("6810")
+    press_button(paste, "Paste group")
+    assert paste.is_visible() and table.item_count() == 6
+    entries[1].set_edit_text("680F")
+    press_button(paste, "Paste group")
+    paste.wait_not("visible", timeout=10)
+    assert table.get_selected_count() == 6
+    press_button(window, "Preview edits")
+    output = scratch / "bulk-xact.bin"
+    choose_file(app, window, "Save copy…", "Save repaired model as a new file", output)
+    wait_for(output.exists, bool, "bulk XACT export")
+    def inspect(path):
+        return json.loads(subprocess.check_output([str(cli), "inspect", str(path), "--json"], env=env))
+    original, result = inspect(source), inspect(output)
+    assert len(result["sensors"]) == 102
+    identity = ("name", "module", "band", "routing", "sub_id", "physical_id", "application_id")
+    assert [[row[k] for k in identity] for row in result["sensors"][:96]] == [
+        [row[k] for k in identity] for row in original["sensors"]
+    ]
+    for old, copy in zip(result["sensors"][:6], result["sensors"][96:]):
+        assert [copy[k] for k in identity] == [old[k] for k in identity[:-2]] + [4, 0x680F]
+        raw = output.read_bytes()
+        assert raw[old["range"]["start"] + 8:old["range"]["end"]] == raw[copy["range"]["start"] + 8:copy["range"]["end"]]
+    close_editor(window)
+
+
 def run_smoke(package, fixtures, runtime=None):
     verify_bundled_evidence(package)
     gui = package / "ethos-model-desktop.exe"
@@ -575,6 +639,7 @@ def run_smoke(package, fixtures, runtime=None):
             close_editor(mixed_window)
 
             exercise_sensor_management(launch, cli, package, scratch, env, runtime)
+            exercise_bulk_telemetry(launch, cli, package, scratch, env)
             exercise_curve(launch,cli,package,scratch,env)
             exercise_mixed_diff(launch, cli, package, env)
             exercise_multirotor(launch, cli, package, scratch, env)

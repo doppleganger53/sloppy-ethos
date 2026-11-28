@@ -1,8 +1,8 @@
 use super::dependencies::{patched_model, SENSORS};
+use super::sport_catalog::default_parameters;
 use super::{Error, Model, Result, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::OnceLock;
 
 pub const SENSOR_FIELDS: [&str; 7] = [
     "Name",
@@ -77,34 +77,35 @@ impl SensorDraft {
     }
 }
 
-// Keep the unit, precision, flags, limits, reset source and variant payload from
-// a firmware-discovered sensor with exactly the same application and sub-ID.
-fn default_parameters(app: u16, sub: u8) -> Option<&'static [u8]> {
-    static MODELS: OnceLock<[Model; 4]> = OnceLock::new();
-    let models = MODELS.get_or_init(|| {
-        [
-            include_bytes!("../../../fixtures/throttle-before.bin").as_slice(),
-            include_bytes!("../../../fixtures/throttle-after.bin").as_slice(),
-            include_bytes!("../../../fixtures/sensor-variants.bin").as_slice(),
-            include_bytes!("../../../fixtures/servo-addresses.bin").as_slice(),
-        ]
-        .map(|bytes| Model::parse(bytes).expect("verified sensor default fixture"))
-    });
-    models.iter().find_map(|model| {
-        let sensor = model
-            .sensors
-            .iter()
-            .find(|s| s.application_id == app && s.sub_id == sub)?;
-        let start = model.field(&format!("{}.name", sensor.path()))?.range.end;
-        // The fixture's reset source must be unset so append cannot import a foreign slot.
-        (model.bytes[start + 11] == 0).then(|| &model.bytes[start..sensor.range.end])
-    })
-}
-
 #[derive(Clone)]
 pub struct SensorCopy {
     bytes: Vec<u8>,
     targets: BTreeMap<String, Vec<u8>>,
+    sport: Option<(u16, u8)>,
+}
+
+impl SensorCopy {
+    pub fn with_ids(&self, physical: u8, application: u16) -> Result<Self> {
+        let (old_app, sub) = self
+            .sport
+            .ok_or_else(|| Error::Invalid("Copied row is not S.Port.".into()))?;
+        if physical > 0x1b {
+            return Err(Error::Invalid(
+                "Physical ID must be between 00 and 1B.".into(),
+            ));
+        }
+        if application != old_app
+            && !super::sport_catalog::application_range(old_app, sub)
+                .is_some_and(|range| range.contains(&application))
+        {
+            return Err(Error::Invalid(format!("Application ID {application:04X} is incompatible with {old_app:04X}, Sub-ID {sub}.")));
+        }
+        let mut copy = self.clone();
+        copy.bytes[5] = physical;
+        copy.bytes[6..8].copy_from_slice(&application.to_le_bytes());
+        copy.sport = Some((application, sub));
+        Ok(copy)
+    }
 }
 
 impl Model {
@@ -153,6 +154,11 @@ impl Model {
         Ok(SensorCopy {
             bytes: self.bytes[record.range.clone()].to_vec(),
             targets,
+            sport: self
+                .sensors
+                .iter()
+                .find(|sensor| sensor.slot == slot)
+                .map(|sensor| (sensor.application_id, sensor.sub_id)),
         })
     }
 
