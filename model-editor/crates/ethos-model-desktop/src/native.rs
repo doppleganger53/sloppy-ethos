@@ -411,12 +411,30 @@ impl App {
         }
     }
 
+    fn selected_rows(&self) -> impl Iterator<Item = usize> {
+        use windows_sys::Win32::UI::Controls::{LVM_GETNEXTITEM, LVNI_SELECTED};
+        use windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW;
+
+        let handle = self.c.table.handle.hwnd().expect("table has a window");
+        let mut index = -1_isize;
+        std::iter::from_fn(move || {
+            // LVM_GETNEXTITEM also works with the classic Windows list view.
+            index = unsafe {
+                SendMessageW(
+                    handle.cast(),
+                    LVM_GETNEXTITEM,
+                    index as usize,
+                    LVNI_SELECTED as isize,
+                )
+            };
+            usize::try_from(index).ok()
+        })
+        .fuse()
+    }
+
     fn selected_sensors(&self) -> Vec<Target> {
         let rows = self.rows.borrow();
-        self.c
-            .table
-            .selected_items()
-            .into_iter()
+        self.selected_rows()
             .filter_map(|index| rows.get(index)?.target.clone())
             .filter(|target| matches!(target, Target::Sensor(_) | Target::Draft(_)))
             .collect()
@@ -467,6 +485,9 @@ impl App {
             dialog.selection.replace(selection);
             dialog
                 .cascade
+                .set_check_state(nwg::CheckBoxState::Unchecked);
+            dialog
+                .allow_warnings
                 .set_check_state(nwg::CheckBoxState::Unchecked);
             self.refresh_delete_preview();
             sensor_dialogs::show(&self.c.window, &dialog.window);
@@ -544,15 +565,27 @@ impl App {
                 self.refresh_staging();
                 &form.window
             }
-            E::OnButtonClick if source == deletion.cascade.handle => {
+            E::OnMinMaxInfo if source == deletion.window.handle => {
+                data.on_min_max().set_min_size(500, 280);
+                return;
+            }
+            E::OnResize if source == deletion.window.handle => {
+                deletion.layout();
+                return;
+            }
+            E::OnButtonClick
+                if source == deletion.cascade.handle
+                    || source == deletion.allow_warnings.handle =>
+            {
                 self.refresh_delete_preview();
                 return;
             }
             E::OnButtonClick if source == deletion.apply.handle => {
-                let result = self
-                    .session
-                    .borrow_mut()
-                    .delete_sensors(&deletion.selection.borrow(), deletion.cascade_enabled());
+                let result = self.session.borrow_mut().delete_sensors(
+                    &deletion.selection.borrow(),
+                    deletion.cascade_enabled(),
+                    deletion.warnings_allowed(),
+                );
                 if let Err(error) = result {
                     deletion.preview(Err(error));
                     return;
@@ -722,13 +755,14 @@ impl App {
             .set_text(&format!("Format notes ({warning_count})…"));
         let staged = *view == View::Staged && s.has_edits();
         if staged {
-            match s.preview() {
-                Ok(changes) => {
-                    c.status.set_text(&format!(
-                        "{} verified change(s). Choose Save copy to export.",
-                        changes.len()
-                    ));
-                }
+            match s.export_warnings() {
+                Ok(warnings) if warnings.is_empty() => c
+                    .status
+                    .set_text("Choose Save copy to export the staged changes."),
+                Ok(warnings) => c.status.set_text(&format!(
+                    "{} warning(s). Choose Save copy to review them.",
+                    warnings.len()
+                )),
                 Err(error) => c.status.set_text(&error.replace('\n', " • ")),
             }
         }
@@ -760,11 +794,11 @@ impl App {
         self.edit_controls();
     }
     fn target(&self) -> Option<Target> {
-        let selected = self.c.table.selected_items();
-        let [index] = selected.as_slice() else {
+        let mut selected = self.selected_rows();
+        let index = selected.next()?;
+        if selected.next().is_some() {
             return None;
-        };
-        let index = *index;
+        }
         self.rows.borrow().get(index)?.target.clone()
     }
     fn edit_controls(&self) {
@@ -976,8 +1010,8 @@ impl App {
             self.navigation(View::Bytes(path));
         }
     }
-    fn save_path(&self, path: &Path) -> Result<(), String> {
-        self.session.borrow_mut().save(path)?;
+    fn save_path(&self, path: &Path, allow_warnings: bool) -> Result<(), String> {
+        self.session.borrow_mut().save(path, allow_warnings)?;
         self.render();
         self.c
             .status
@@ -986,7 +1020,23 @@ impl App {
     }
     fn pick_export(&self) {
         let result = (|| {
-            self.session.borrow().preview()?;
+            let warnings = self.session.borrow().export_warnings()?;
+            if !warnings.is_empty()
+                && nwg::modal_message(
+                    &self.c.window,
+                    &nwg::MessageParams {
+                        title: "Save with telemetry warnings?",
+                        content: &format!(
+                            "{}\n\nDuplicate keys can prevent sensors from working as intended. Save a copy anyway?",
+                            warnings.join("\n")
+                        ),
+                        buttons: nwg::MessageButtons::YesNo,
+                        icons: nwg::MessageIcons::Warning,
+                    },
+                ) != nwg::MessageChoice::Yes
+            {
+                return Ok(());
+            }
             let Some(mut path) = self.choose(
                 "Save repaired model as a new file",
                 nwg::FileDialogAction::Save,
@@ -997,7 +1047,7 @@ impl App {
             if path.extension().is_none() {
                 path.set_extension("bin");
             }
-            self.save_path(&path)
+            self.save_path(&path, !warnings.is_empty())
         })();
         if let Err(e) = result {
             self.error(&e);

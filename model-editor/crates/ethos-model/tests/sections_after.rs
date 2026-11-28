@@ -193,6 +193,17 @@ fn unknown_widget_is_opaque_without_hiding_the_verified_sensor_collection() {
         .fields()
         .iter()
         .any(|f| f.path == "checklist.switches.sa"));
+
+    assert!(inspected.delete_sensors(&[0], false).is_err());
+    let overridden = inspected
+        .delete_sensors_with_override(&[0], false, true)
+        .unwrap();
+    assert_eq!(overridden.sensors().len(), 3);
+    let opaque_range = |model: &Model| model.field("model.after_telemetry").unwrap().range.clone();
+    assert_eq!(
+        overridden.raw(opaque_range(&overridden)),
+        inspected.raw(opaque_range(&inspected))
+    );
 }
 
 #[test]

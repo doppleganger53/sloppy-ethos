@@ -195,11 +195,12 @@ impl Model {
             .find(|r| r.path.starts_with("telemetry.sensors["))
             .map_or(count.range.end, |r| r.range.end);
         let reopened = patched_model(
-            &self.bytes,
+            self,
             vec![
                 (count.range.clone(), next.to_le_bytes().to_vec()),
                 (end..end, record.to_vec()),
             ],
+            false,
         )?;
         if reopened.sensor_count_field()?.typed != Value::Integer(next.into())
             || !reopened.records.iter().any(|r| {
@@ -217,6 +218,14 @@ impl Model {
     // A pasted S.Port entry is editable in the session even while it shares the source key.
     // Preserve older model files which already had conflicts without introducing more.
     pub fn verify_sensor_keys(&self, original: &Model) -> Result<()> {
+        let warnings = self.sensor_key_warnings(original);
+        if !warnings.is_empty() {
+            return Err(Error::Invalid(warnings.join("\n")));
+        }
+        Ok(())
+    }
+
+    pub fn sensor_key_warnings(&self, original: &Model) -> Vec<String> {
         let mut before = BTreeMap::new();
         for sensor in original.sensors() {
             *before.entry(sensor.key()).or_insert(0) += 1;
@@ -228,19 +237,17 @@ impl Model {
                 .or_insert_with(Vec::new)
                 .push(sensor.slot);
         }
-        for (key, slots) in after {
-            if slots.len() > before.get(&key).copied().unwrap_or(1) {
-                return Err(Error::Invalid(format!(
-                    "Sensor slots {slots:?} share a S.Port key (Physical {:02X}, Application {:04X}). Change the key of the new entry.",
-                    key.4, key.5
-                )));
-            }
-        }
-        Ok(())
+        after.into_iter()
+            .filter(|(key, slots)| slots.len() > before.get(key).copied().unwrap_or(1))
+            .map(|(key, slots)| format!(
+                "Telemetry slots {slots:?} would share a duplicate S.Port key (Physical {:02X}, Application {:04X})",
+                key.4, key.5
+            ))
+            .collect()
     }
 
     pub fn save_sensor_copy(&self, path: &Path, original: &Model) -> Result<()> {
         self.verify_sensor_keys(original)?;
-        Self::persist_copy(path, &self.bytes)
+        self.save_decoded_copy(path)
     }
 }

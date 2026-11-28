@@ -16,6 +16,7 @@ from pywinauto import Application
 from pywinauto import win32defines
 from pywinauto.findwindows import ElementNotFoundError
 from pywinauto.timings import TimeoutError as ControlTimeout
+from win32gui import ClientToScreen
 
 
 def wait_for(read, accept, message, seconds=20):
@@ -374,6 +375,10 @@ def exercise_sensor_management(launch, cli, package, scratch, env, runtime):
     sensor_rows = [(row[0].removesuffix(" • staged"), row[1]) for row in rows(table)[2:]]
     assert sensor_rows == [("Bench new [2]", "05"), ("Bench pasted [3]", "06")], sensor_rows
 
+    table.get_item(2).select()
+    editors[1].set_edit_text("06")
+    press_button(window, "Stage change")
+
     press_button(window, "Add sensor…")
     form.wait("visible", timeout=10)
     press_button(form, "Cancel")
@@ -387,7 +392,28 @@ def exercise_sensor_management(launch, cli, package, scratch, env, runtime):
     deletion.wait("visible", timeout=10)
     preview = deletion.child_window(class_name="Edit")
     apply = deletion.child_window(title="Stage deletion", class_name="Button")
+    cancel = deletion.child_window(title="Cancel", class_name="Button")
+    dialog = deletion.wrapper_object()
+    assert dialog.has_style(win32defines.WS_THICKFRAME)
+    def check_footer():
+        client = dialog.client_rect()
+        right, bottom = ClientToScreen(dialog.handle, (client.right, client.bottom))
+        for button in [apply, cancel]:
+            rect = button.rectangle()
+            assert rect.right < right and rect.bottom < bottom, rect
+
+    check_footer()
+    footer_y = apply.rectangle().top
+    bounds = dialog.rectangle()
+    dialog.move_window(width=bounds.width() + 60, height=bounds.height() + 60, repaint=True)
+    wait_for(lambda: apply.rectangle().top, lambda y: y > footer_y, "resized delete footer")
+    check_footer()
     assert "timers[0] references telemetry.sensors[1]" in preview.window_text()
+    assert "duplicate S.Port key" not in preview.window_text()
+    assert not apply.is_enabled()
+    press_button(deletion, "Allow dependency warnings")
+    assert apply.is_enabled()
+    press_button(deletion, "Allow dependency warnings")
     assert not apply.is_enabled()
     press_button(deletion, "Cascade delete")
     wait_for(preview.window_text, lambda text: all(item in text for item in (
@@ -401,7 +427,7 @@ def exercise_sensor_management(launch, cli, package, scratch, env, runtime):
     wait_for(output.exists, bool, "sensor management export")
     reopened = json.loads(subprocess.check_output(
         [str(cli), "inspect", str(output), "--json"], cwd=scratch, env=env))
-    assert [(s["name"], s["physical_id"]) for s in reopened["sensors"]] == [("Repeated", 3), ("Bench new", 5)]
+    assert [(s["name"], s["physical_id"]) for s in reopened["sensors"]] == [("Repeated", 3), ("Bench new", 6)]
     by_path = {row["path"]: row["value"] for row in reopened["fields"]}
     assert by_path["screens[0].widgets[1].key"] == "None"
     assert by_path["screens[0].widgets[2].source"] == "Timer 0"

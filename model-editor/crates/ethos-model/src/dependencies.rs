@@ -105,9 +105,11 @@ fn object_path(path: &str) -> &str {
 
 /// Apply non-overlapping patches in original file coordinates and rebuild the envelope.
 pub(crate) fn patched_model(
-    bytes: &[u8],
+    original: &Model,
     mut patches: Vec<(Range<usize>, Vec<u8>)>,
+    allow_existing_unverified: bool,
 ) -> Result<Model> {
+    let bytes = &original.bytes;
     patches.sort_by_key(|(range, _)| (range.start, range.end));
     let mut output = Vec::with_capacity(bytes.len());
     let mut end = 0;
@@ -128,7 +130,9 @@ pub(crate) fn patched_model(
     let crc = crc16(&output[16..]);
     output[14..16].copy_from_slice(&crc.to_le_bytes());
     let reopened = Model::parse(&output)?;
-    if let Some(warning) = reopened.warnings.first() {
+    if allow_existing_unverified {
+        original.verify_unverified_region(&reopened)?;
+    } else if let Some(warning) = reopened.warnings.first() {
         return Err(Error::Invalid(format!(
             "Edited model failed read-back: {warning}"
         )));
@@ -260,7 +264,7 @@ impl Model {
                         blockers.push(format!(
                             "{owner} references {target}{}",
                             if cascade {
-                                " and cannot be removed safely"
+                                " and cannot be cascade-deleted"
                             } else {
                                 ""
                             }
@@ -278,11 +282,20 @@ impl Model {
     }
 
     pub fn delete_sensors(&self, slots: &[usize], cascade: bool) -> Result<Self> {
+        self.delete_sensors_with_override(slots, cascade, false)
+    }
+
+    pub fn delete_sensors_with_override(
+        &self,
+        slots: &[usize],
+        cascade: bool,
+        allow_warnings: bool,
+    ) -> Result<Self> {
         if slots.is_empty() {
             return Ok(self.clone());
         }
         let preview = self.preview_sensor_delete(slots, cascade)?;
-        if !preview.blockers.is_empty() {
+        if !allow_warnings && !preview.blockers.is_empty() {
             return Err(Error::Invalid(preview.blockers.join("\n")));
         }
 
@@ -301,6 +314,26 @@ impl Model {
                 Vec::new()
             };
             removals.push((range, replacement));
+        }
+        if allow_warnings {
+            let cleared: Vec<_> = self
+                .references
+                .iter()
+                .filter(|reference| {
+                    removed_slots
+                        .get(reference.collection)
+                        .is_some_and(|slots| slots.contains(&reference.slot))
+                        && !removals
+                            .iter()
+                            .any(|(range, _)| range.contains(&reference.offset))
+                })
+                .map(|reference| {
+                    // Both source and curve selector encodings use a single zero for None.
+                    let width = if reference.category == 0 { 1 } else { 4 };
+                    (reference.offset..reference.offset + width, vec![0])
+                })
+                .collect();
+            removals.extend(cleared);
         }
         removals.sort_by_key(|(range, _)| range.start);
         let mut patches = removals.clone();
@@ -351,7 +384,7 @@ impl Model {
                 .sum::<usize>();
             expected.push(retained);
         }
-        let reopened = patched_model(&self.bytes, patches)?;
+        let reopened = patched_model(self, patches, allow_warnings)?;
         if reopened.references != expected
             || expected_counts.iter().any(|(path, count)| {
                 reopened

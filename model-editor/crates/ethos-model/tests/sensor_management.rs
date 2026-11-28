@@ -92,6 +92,23 @@ fn previews_indirect_deletion_and_preserves_surviving_references() {
         }
     );
 
+    let overridden = model
+        .delete_sensors_with_override(&[1], false, true)
+        .unwrap();
+    assert_eq!(overridden.sensors().len(), 1);
+    assert_eq!(overridden.field("timers.count").unwrap().value, "3");
+    assert_eq!(
+        overridden.field("timers[0].start_condition").unwrap().typed,
+        Value::Absent
+    );
+    assert_eq!(
+        overridden
+            .field("screens[0].widgets[1].source")
+            .unwrap()
+            .value,
+        "Timer 0"
+    );
+
     let output = model.delete_sensors(&[1], true).unwrap();
     assert_eq!(output.sensors()[0].module, model.sensors()[0].module);
     assert_eq!(output.field("timers.count").unwrap().value, "2");
