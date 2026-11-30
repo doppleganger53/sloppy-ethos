@@ -16,6 +16,7 @@ from pywinauto import Application
 from pywinauto import win32defines
 from pywinauto.findwindows import ElementNotFoundError
 from pywinauto.timings import TimeoutError as ControlTimeout
+from win32gui import ClientToScreen
 
 
 def wait_for(read, accept, message, seconds=20):
@@ -374,6 +375,10 @@ def exercise_sensor_management(launch, cli, package, scratch, env, runtime):
     sensor_rows = [(row[0].removesuffix(" • staged"), row[1]) for row in rows(table)[2:]]
     assert sensor_rows == [("Bench new [2]", "05"), ("Bench pasted [3]", "06")], sensor_rows
 
+    table.get_item(2).select()
+    editors[1].set_edit_text("06")
+    press_button(window, "Stage change")
+
     press_button(window, "Add sensor…")
     form.wait("visible", timeout=10)
     press_button(form, "Cancel")
@@ -387,7 +392,28 @@ def exercise_sensor_management(launch, cli, package, scratch, env, runtime):
     deletion.wait("visible", timeout=10)
     preview = deletion.child_window(class_name="Edit")
     apply = deletion.child_window(title="Stage deletion", class_name="Button")
+    cancel = deletion.child_window(title="Cancel", class_name="Button")
+    dialog = deletion.wrapper_object()
+    assert dialog.has_style(win32defines.WS_THICKFRAME)
+    def check_footer():
+        client = dialog.client_rect()
+        right, bottom = ClientToScreen(dialog.handle, (client.right, client.bottom))
+        for button in [apply, cancel]:
+            rect = button.rectangle()
+            assert rect.right < right and rect.bottom < bottom, rect
+
+    check_footer()
+    footer_y = apply.rectangle().top
+    bounds = dialog.rectangle()
+    dialog.move_window(width=bounds.width() + 60, height=bounds.height() + 60, repaint=True)
+    wait_for(lambda: apply.rectangle().top, lambda y: y > footer_y, "resized delete footer")
+    check_footer()
     assert "timers[0] references telemetry.sensors[1]" in preview.window_text()
+    assert "duplicate S.Port key" not in preview.window_text()
+    assert not apply.is_enabled()
+    press_button(deletion, "Allow dependency warnings")
+    assert apply.is_enabled()
+    press_button(deletion, "Allow dependency warnings")
     assert not apply.is_enabled()
     press_button(deletion, "Cascade delete")
     wait_for(preview.window_text, lambda text: all(item in text for item in (
@@ -401,7 +427,7 @@ def exercise_sensor_management(launch, cli, package, scratch, env, runtime):
     wait_for(output.exists, bool, "sensor management export")
     reopened = json.loads(subprocess.check_output(
         [str(cli), "inspect", str(output), "--json"], cwd=scratch, env=env))
-    assert [(s["name"], s["physical_id"]) for s in reopened["sensors"]] == [("Repeated", 3), ("Bench new", 5)]
+    assert [(s["name"], s["physical_id"]) for s in reopened["sensors"]] == [("Repeated", 3), ("Bench new", 6)]
     by_path = {row["path"]: row["value"] for row in reopened["fields"]}
     assert by_path["screens[0].widgets[1].key"] == "None"
     assert by_path["screens[0].widgets[2].source"] == "Timer 0"
@@ -422,6 +448,70 @@ def exercise_sensor_management(launch, cli, package, scratch, env, runtime):
         for field in ("timers.count", "timers[0].name", "timers[1].name", "screens[0].widgets[1].key",
                       "screens[0].widgets[2].source", "screens[0].widgets[3].source"):
             assert native_fields[field] == by_path[field], report
+    close_editor(window)
+
+
+def exercise_bulk_telemetry(launch, cli, package, scratch, env):
+    source = package / "fixtures" / "xact-matrix.bin"
+    app, window = launch(source)
+    window.wait("visible", timeout=15)
+    table = window.child_window(class_name="SysListView32").wrapper_object()
+    tree = window.child_window(class_name="SysTreeView32").wrapper_object()
+    select_section(tree, "Telemetry IDs")
+    search, physical, application = sorted(window.descendants(class_name="Edit"),
+        key=lambda e: (e.rectangle().top, e.rectangle().left))
+    for index in (0, 6):
+        table.get_item(index).select()
+    stage = window.child_window(title="Stage change", class_name="Button")
+    copy = window.child_window(title="Copy", class_name="Button")
+    assert not stage.is_enabled() and not copy.is_enabled()
+
+    search.set_edit_text("6800")
+    # The fixture names carry their original IDs, so the filtered rows remain visible after staging.
+    wait_for(table.item_count, lambda n: n == 6, "filter XACT group")
+    for index in range(6):
+        table.get_item(index).select()
+    assert stage.is_enabled() and copy.is_enabled()
+    physical.set_edit_text("04")
+    application.set_edit_text("680F")
+    press_button(window, "Stage change")
+    assert all(row[1:3] == ["04", "680F"] for row in rows(table))
+    press_button(window, "Undo staged")
+    assert all(row[1:3] == ["03", "6800"] for row in rows(table))
+    press_button(window, "Copy")
+    press_button(window, "Paste")
+    paste = app.window(title="Paste telemetry sensors", visible_only=False)
+    paste.wait("visible", timeout=10)
+    entries = sorted(paste.descendants(class_name="Edit"), key=lambda e: e.rectangle().top)
+    assert [e.window_text() for e in entries] == ["03", "6800"]
+    press_button(paste, "Cancel")
+    paste.wait_not("visible", timeout=10)
+    assert table.item_count() == 6
+    press_button(window, "Paste")
+    entries[0].set_edit_text("04")
+    entries[1].set_edit_text("6810")
+    press_button(paste, "Paste group")
+    assert paste.is_visible() and table.item_count() == 6
+    entries[1].set_edit_text("680F")
+    press_button(paste, "Paste group")
+    paste.wait_not("visible", timeout=10)
+    assert table.get_selected_count() == 6
+    press_button(window, "Preview edits")
+    output = scratch / "bulk-xact.bin"
+    choose_file(app, window, "Save copy…", "Save repaired model as a new file", output)
+    wait_for(output.exists, bool, "bulk XACT export")
+    def inspect(path):
+        return json.loads(subprocess.check_output([str(cli), "inspect", str(path), "--json"], env=env))
+    original, result = inspect(source), inspect(output)
+    assert len(result["sensors"]) == 102
+    identity = ("name", "module", "band", "routing", "sub_id", "physical_id", "application_id")
+    assert [[row[k] for k in identity] for row in result["sensors"][:96]] == [
+        [row[k] for k in identity] for row in original["sensors"]
+    ]
+    for old, copy in zip(result["sensors"][:6], result["sensors"][96:]):
+        assert [copy[k] for k in identity] == [old[k] for k in identity[:-2]] + [4, 0x680F]
+        raw = output.read_bytes()
+        assert raw[old["range"]["start"] + 8:old["range"]["end"]] == raw[copy["range"]["start"] + 8:copy["range"]["end"]]
     close_editor(window)
 
 
@@ -549,6 +639,7 @@ def run_smoke(package, fixtures, runtime=None):
             close_editor(mixed_window)
 
             exercise_sensor_management(launch, cli, package, scratch, env, runtime)
+            exercise_bulk_telemetry(launch, cli, package, scratch, env)
             exercise_curve(launch,cli,package,scratch,env)
             exercise_mixed_diff(launch, cli, package, env)
             exercise_multirotor(launch, cli, package, scratch, env)

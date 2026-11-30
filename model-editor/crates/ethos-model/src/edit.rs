@@ -312,11 +312,25 @@ impl Model {
         self.preview_fields(edits, &[])
     }
     pub fn preview_fields(&self, edits: &[Edit], fields: &[FieldEdit]) -> Result<Vec<Change>> {
-        Ok(self.prepare(edits, fields)?.1)
+        Ok(self.prepare(edits, fields, true)?.1)
     }
     /// Serialize a verified change set without publishing a file.
     pub fn serialize_fields(&self, edits: &[Edit], fields: &[FieldEdit]) -> Result<Vec<u8>> {
-        Ok(self.prepare(edits, fields)?.0)
+        Ok(self.prepare(edits, fields, true)?.0)
+    }
+    /// Prepare edits for review, including S.Port key conflicts that the user can override.
+    pub fn prepare_fields_for_review(
+        &self,
+        edits: &[Edit],
+        fields: &[FieldEdit],
+    ) -> Result<(Self, Vec<Change>, Vec<String>)> {
+        let (bytes, changes, warnings) = self.prepare(edits, fields, false)?;
+        Ok((Self::parse(&bytes)?, changes, warnings))
+    }
+
+    /// Save an already decoded model with the usual read-back and no-clobber checks.
+    pub fn save_decoded_copy(&self, path: &Path) -> Result<()> {
+        Self::persist_copy(path, &self.bytes)
     }
     pub fn save_copy(&self, path: &Path, edits: &[Edit]) -> Result<()> {
         self.save_fields_copy(path, edits, &[])
@@ -327,7 +341,7 @@ impl Model {
         edits: &[Edit],
         fields: &[FieldEdit],
     ) -> Result<()> {
-        let (expected, _) = self.prepare(edits, fields)?;
+        let (expected, _, _) = self.prepare(edits, fields, true)?;
         Self::persist_copy(path, &expected)
     }
 
@@ -357,9 +371,14 @@ impl Model {
         write().map_err(|e| Error::Invalid(format!("{}: {e}", path.display())))
     }
 
-    fn prepare(&self, edits: &[Edit], fields: &[FieldEdit]) -> Result<(Vec<u8>, Vec<Change>)> {
+    fn prepare(
+        &self,
+        edits: &[Edit],
+        fields: &[FieldEdit],
+        strict_keys: bool,
+    ) -> Result<(Vec<u8>, Vec<Change>, Vec<String>)> {
         if let Some(expanded) = self.expand_channels(fields)? {
-            return expanded.prepare(edits, fields);
+            return expanded.prepare(edits, fields, strict_keys);
         }
         if let Some(order) = fields.iter().find(|f| {
             matches!(
@@ -378,7 +397,7 @@ impl Model {
                     order.path
                 )));
             }
-            let (bytes, mut changes) = self.prepare(edits, &scalar)?;
+            let (bytes, mut changes, warnings) = self.prepare(edits, &scalar, strict_keys)?;
             let staged = Self::parse(&bytes)?;
             let (next, mut order_changes) = if order.path == super::order::CURVE_ORDER {
                 staged.reorder_curves(&order.value, &changes)?
@@ -386,7 +405,7 @@ impl Model {
                 staged.reorder(&order.value, &changes)?
             };
             changes.append(&mut order_changes);
-            return Ok((next, changes));
+            return Ok((next, changes, warnings));
         }
         let mut staged = fields.to_vec();
         for edit in edits {
@@ -470,10 +489,10 @@ impl Model {
                     (vec![v as u8], format!("{v:02X}"))
                 } else if path.ends_with(".application_id") {
                     let v = hex(&proposal.value, 4, path)?;
-                    let servo_family = 0x6800..=0x6803;
                     if v != sensor.application_id
-                        && !(servo_family.contains(&sensor.application_id)
-                            && servo_family.contains(&v))
+                        && !sensor
+                            .application_id_range()
+                            .is_some_and(|range| range.contains(&v))
                     {
                         return Err(Error::Invalid(format!("{path}: changing {:04X} to {v:04X} has no verified same-meaning sensor encoding",sensor.application_id)));
                     }
@@ -543,7 +562,10 @@ impl Model {
                 patches.push(Patch::new(field, bytes, display));
             }
         }
-        check_keys(&self.sensors, &final_sensors)?;
+        let warnings = key_conflicts(&self.sensors, &final_sensors);
+        if strict_keys && !warnings.is_empty() {
+            return Err(Error::Invalid(warnings[0].clone()));
+        }
         patches.sort_by_key(|p| p.range.start);
         let mut result = Vec::with_capacity(self.bytes.len());
         let mut offset = 0;
@@ -569,26 +591,7 @@ impl Model {
             reopened = compacted;
             result = reopened.to_bytes();
         }
-        match (&self.unverified, &reopened.unverified) {
-            (None, None) => {}
-            (Some(old), Some(new))
-                if old.path == new.path
-                    && old.reason == new.reason
-                    && old.offset as i64 - old.bytes.start as i64
-                        == new.offset as i64 - new.bytes.start as i64
-                    && self.bytes[old.bytes.clone()] == reopened.bytes[new.bytes.clone()] => {}
-            (old, new) => {
-                let path = old
-                    .as_ref()
-                    .or(new.as_ref())
-                    .expect("at least one unknown region")
-                    .path
-                    .as_str();
-                return Err(Error::Invalid(format!(
-                    "{path}: editing would change the unverified structure or its contents"
-                )));
-            }
-        }
+        self.verify_unverified_region(&reopened)?;
         if reopened.sensors.len() != final_sensors.len()
             || reopened.sensors.iter().zip(&final_sensors).any(|(a, b)| {
                 a.slot != b.slot
@@ -612,26 +615,54 @@ impl Model {
                 )));
             }
         }
-        Ok((result, patches.into_iter().map(|p| p.change).collect()))
+        Ok((
+            result,
+            patches.into_iter().map(|p| p.change).collect(),
+            warnings,
+        ))
+    }
+
+    pub(crate) fn verify_unverified_region(&self, reopened: &Self) -> Result<()> {
+        match (&self.unverified, &reopened.unverified) {
+            (None, None) => {}
+            (Some(old), Some(new))
+                if old.path == new.path
+                    && old.reason == new.reason
+                    && old.offset as i64 - old.bytes.start as i64
+                        == new.offset as i64 - new.bytes.start as i64
+                    && self.bytes[old.bytes.clone()] == reopened.bytes[new.bytes.clone()] => {}
+            (old, new) => {
+                let path = old
+                    .as_ref()
+                    .or(new.as_ref())
+                    .expect("at least one unknown region")
+                    .path
+                    .as_str();
+                return Err(Error::Invalid(format!(
+                    "{path}: editing would change the unverified structure or its contents"
+                )));
+            }
+        }
+        Ok(())
     }
 }
 
-fn check_keys(before: &[Sensor], after: &[Sensor]) -> Result<()> {
+fn key_conflicts(before: &[Sensor], after: &[Sensor]) -> Vec<String> {
     let mut keys = BTreeMap::new();
     for (old, new) in before.iter().zip(after) {
         keys.entry(new.key())
             .or_insert_with(Vec::new)
             .push((old, new));
     }
-    for (key, rows) in keys {
-        if rows.len() > 1 && rows.iter().any(|(s, _)| s.key() != key) {
+    keys.into_iter()
+        .filter(|(key, rows)| rows.len() > 1 && rows.iter().any(|(s, _)| s.key() != *key))
+        .map(|(key, rows)| {
             let slots = rows
                 .iter()
                 .map(|(_, s)| s.slot.to_string())
                 .collect::<Vec<_>>()
                 .join(", ");
-            return Err(Error::Invalid(format!("telemetry.sensors: slots {slots} would share a duplicate S.Port key (Physical {:02X}, Application {:04X})",key.4,key.5)));
-        }
-    }
-    Ok(())
+            format!("Telemetry slots {slots} would share a duplicate S.Port key (Physical {:02X}, Application {:04X})", key.4, key.5)
+        })
+        .collect()
 }

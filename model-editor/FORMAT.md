@@ -84,21 +84,9 @@ The default file's 16-bit little-endian slot count begins at offset 353. A five-
 
 After the text, the first 11 bytes hold a display unit, decimal count, flags and two 32-bit limits. The reset source follows. A missing source is one zero byte. The observed telemetry and switch-position references store a one-byte category, one option byte and a two-byte little-endian member. A timer referencing telemetry slot 1 stored `16 00 01 00`. Variable and arithmetic operands need additional framing.
 
-The following suffix sizes start after the reset source and include the two-byte lost-sensor delay. They apply to the sampled keys. Equal lengths can encode different fields. In a controlled read-back, substituting `0100` for `F010` changed a 10,000 ms warning delay to 12,839 ms. ID repair requires a verified compatible sensor family.
+The S.Port catalog (`crates/ethos-model/src/sport_catalog.rs`) defines the record suffix lengths after the reset source, including the two-byte lost-sensor delay. Equal lengths can encode different fields. In a controlled read-back, substituting `0100` for `F010` changed a 10,000 ms warning delay to 12,839 ms.
 
-| Application ID and sub-ID | Observed suffix size |
-| --- | --- |
-| `6800`–`6803`, subs 0, 4, 5, 6 | 2 |
-| `6800`–`6803`, sub 1 | 10 |
-| `6800`–`6803`, sub 2 | 6 |
-| `6804`, `6805`, `6808`, `6809`, subs 0 / 1 / 2 / 4 | 2 / 10 / 6 / 2 |
-| `6807`, subs 0 / 1 / 2 | 2 / 10 / 6 |
-| `F108` (subs 0–2), `0DE0` (subs 0–1), `F103` (sub 0) | 10 |
-| `F010` and `F011`, sub 0 | 3 |
-| `F101`, sub 0 / sub 1 | 18 / 2 |
-| `0D80`, `0DA0`, `0DB0`, subs 0–1 | 2 |
-| `F107`, `0E20`, `0DC0`, `0DF0` (sub 0), `0D90` and `0DD0` (sub 1) | 2 |
-| `0100`, sub 0 | 3 |
+FrSky documents the XACT address range in its [telemetry manual](https://ethos-doc.frsky-rc.com/model-setup/telemetry/). The `xact-matrix` fixture covers all 96 address and Sub-ID combinations supported by the editor. `xact-matrix-remap` independently saves the same records with their Application IDs rotated by one. The pinned X20 Pro AW FCC ETHOS 1.6.8 simulator produced both. Replacing the ID bytes and checksum reproduces the remapped fixture exactly.
 
 ## Delivery and support by milestone
 
@@ -122,7 +110,7 @@ The dependency graph uses stored source operands and curve selectors encountered
 | --- | --- |
 | #124 · Fixtures | The manifest inventories the public 1.6.8 captures from all five wizard categories and records each file's digest, payload length, CRC and board. Independent runtime read-backs confirm the requested settings. |
 | #125 · Codec and CLI | The offline reader opens the X20 Pro AW `0.1.37` configurations listed above and exposes typed paths, exact byte ranges and opaque data. A supported unchanged model serializes byte-for-byte. |
-| #126 · Comparison and repair | The four Application ID differences are reproducible in the public and local acceptance pairs. Selected repairs preserve independent bytes. The writer rejects new key conflicts and Application ID changes outside the demonstrated servo family `6800`–`6803`. |
+| #126 · Comparison and repair | The four Application ID differences are reproducible in the public and local acceptance pairs. Selected repairs preserve independent bytes. The writer rejects new key conflicts and Application ID changes outside the compatible XACT family defined by the catalog. |
 | #127 · Desktop | Windows x64 desktop and CLI share inspection, comparison, staging, validation and exclusive copy export. The package includes an example backup/current pair. |
 | #128 · Schema coverage | The experiments above establish category prefixes, the sampled aircraft mixes, trim and trainer layouts, and specific RF profiles. Further mix, logic, special-function and telemetry variants need independent fixtures. External Lua configuration depends on the owning script's schema. |
 | #129 · Same-format editing | Editable fields include names and bitmap references, output and trim settings, selected compatible RF spans, trainer links and channels, free-mix settings, supported sensor IDs, ordered timer actions, eligible curves, logical switches, variable rates/actions, checklist fields and chart/widget settings. The codec exposes write capability per field. Unverified source forms and opaque dependency-bearing data block affected edits. |

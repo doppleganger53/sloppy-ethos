@@ -33,11 +33,13 @@ The ID shown by the backup is a comparison value. Choose repair values from your
 
 - In **Telemetry IDs**, choose **Add sensor…** to start with blank S.Port fields. The editor uses firmware-captured defaults for the entered Application ID and Sub-ID. **Preview edits** lists the required fields for any incomplete row. For an example, use module `0`, band `1`, routing `0`, sub-ID `0`, Physical ID `05` and Application ID `6803` in `fixtures/layout-references.bin`.
 - Select a row, choose **Copy**, then **Paste**. The new entry retains the source settings. Change a pasted S.Port entry's key before exporting if it duplicates another key. In a Plane model, **Edit sensor…** can rename the entry.
+- To edit a servo group, Ctrl-click or Shift-click its S.Port rows with matching Physical and Application IDs. Enter the IDs once and choose **Stage change**. **Undo staged** clears the selected rows' ID edits together.
+- **Copy** also accepts a matching group. **Paste** prompts for the copied group's IDs before adding the rows. Each copy retains its own Sub-ID, settings, and existing reference targets.
 - Right-click a row in **Model settings** or **Telemetry IDs** and choose **Dependencies**. Select **References** or **Referenced by** to choose the direction, then expand the tree from the selected object. The tree omits links back to earlier objects in the same branch.
-- Use Ctrl-click or Shift-click to select sensor rows and choose **Delete selected…**. With **Cascade delete** off, the dialog lists references that block deletion. Turn it on to preview direct and indirect dependents. **Stage deletion** applies the displayed list. The editor clears affected widget slots and keeps the screen layout.
+- Use Ctrl-click or Shift-click to select sensor rows and choose **Delete selected…**. Turn on **Cascade delete** to include direct and indirect dependents in the preview. If warnings remain, choose **Allow dependency warnings** to proceed. The editor clears known references to removed objects in retained records. Unknown references may break. **Stage deletion** applies the displayed list. Cascaded widgets become empty slots in the same screen layout.
 - **Save copy…** uses a new filename. Reopen the copy to review retained sensors and references. In the example fixture, deleting `telemetry.sensors[1]` cascades to `timers[0]` and its Value widget. The two other widgets continue to reference their original timers in the new slots.
 
-The dependency tree covers decoded model sources and curve selectors. If a cascade would require deleting a fixed model setting, or the file contains opaque Lua configuration or an unverified layout, the dialog reports the blocker. Blank entry creation covers S.Port identities with captured defaults. The editor can copy and delete decoded calculated and DIY entries.
+The dependency tree covers decoded model sources and curve selectors. The delete preview reports references from fixed model settings and incomplete dependency coverage. The editor verifies the resulting structure before staging a deletion. If staged edits leave duplicate S.Port keys, **Save copy…** shows the affected slots and lets you confirm the export. Blank entry creation covers S.Port identities with captured defaults. The editor can copy and delete decoded calculated and DIY entries.
 
 ## Support
 
@@ -47,7 +49,7 @@ The dependency tree covers decoded model sources and curve selectors. If a casca
 | FrSky X20 Pro AW FCC plane models, format `0.1.37` | Offline operations on structures verified in the [format and fixture matrix](FORMAT.md) |
 | X20 Pro AW FCC Glider, Helicopter, Multi and Other, format `0.1.37` | Browse and compare the verified layouts and repair existing S.Port IDs. Other fields are read-only in these categories. |
 | Plane RF modules | Browse Twin Lite Pro, XJT Lite, the three verified R9M Lite variants, PPM and SBUS. Authoring includes the verified PPM/SBUS channel spans. |
-| Existing S.Port telemetry | Physical IDs `00–1B`. Verified servo sensors accept same-family Application IDs `6800–6803`. The editor displays each field's edit capability. |
+| Existing S.Port telemetry | Physical IDs `00–1B`. The editor displays the verified Application ID range for the selected XACT sensor. The editor displays each field's edit capability. |
 | Optional simulator read-back | ETHOS 1.6.8 preserves `0.1.37`. ETHOS 26.1.2 converts to `0.2.22` and 26.2.0 converts to `0.2.29` in disposable storage. |
 | Other model boards or formats | The editor reports the unsupported target when opening it |
 | Physical radio | Hardware verification is pending |

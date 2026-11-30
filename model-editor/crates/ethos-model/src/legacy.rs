@@ -131,26 +131,6 @@ impl<'a> Cursor<'a> {
         Ok(n.into())
     }
 }
-pub(crate) fn sport_suffix(app: u16, sub: u8) -> Option<usize> {
-    match (app, sub) {
-        (0x6800..=0x6803, 0 | 4 | 5 | 6)
-        | (0x6804 | 0x6805 | 0x6808 | 0x6809, 0 | 4)
-        | (0x6807, 0)
-        | (0xf101, 1)
-        | (0xf107 | 0x0e20 | 0x0dc0 | 0x0df0, 0)
-        | (0x0d90 | 0x0dd0, 1)
-        | (0x0d80 | 0x0da0 | 0x0db0, 0 | 1) => Some(2),
-        (0x6800..=0x6805 | 0x6807..=0x6809, 1)
-        | (0xf108, 0..=2)
-        | (0x0de0, 0 | 1)
-        | (0xf103, 0) => Some(10),
-        (0x6800..=0x6805 | 0x6807..=0x6809, 2) => Some(6),
-        (0xf010 | 0xf011 | 0x0100, 0) => Some(3),
-        (0xf101, 0) => Some(18),
-        _ => None,
-    }
-}
-
 fn read_telemetry(
     cur: &mut Cursor<'_>,
     fields: &mut Vec<Field>,
@@ -239,7 +219,7 @@ fn read_telemetry(
         match (tag, subtype) {
             (0, module) => {
                 let app = u16::from_le_bytes([key[6], key[7]]);
-                let n = sport_suffix(app, key[4]).ok_or_else(|| {
+                let n = super::sport_catalog::sport_suffix(app, key[4]).ok_or_else(|| {
                     cur.unsupported(&format!(
                         "S.Port Application ID {app:04X}, sub-ID {}",
                         key[4]
@@ -275,7 +255,7 @@ fn read_telemetry(
                     start + 6..start + 8,
                     Value::Integer(app.into()),
                     format!("{app:04X}"),
-                    (0x6800..=0x6803).contains(&app),
+                    super::sport_catalog::application_range(app, key[4]).is_some(),
                 ));
                 sensors.push(Sensor {
                     slot,

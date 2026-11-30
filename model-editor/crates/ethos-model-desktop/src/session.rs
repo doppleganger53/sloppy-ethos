@@ -147,7 +147,7 @@ pub struct Session {
     structural_changes: Vec<Change>,
     drafts: BTreeMap<usize, SensorDraft>,
     next_draft: usize,
-    clipboard: Option<SensorCopy>,
+    clipboard: Option<(Vec<SensorCopy>, Option<(u8, u16)>)>,
     pub unsaved: bool,
     pub last_export: Option<PathBuf>,
 }
@@ -500,7 +500,63 @@ impl Session {
         (editable("physical_id"), editable("application_id"))
     }
 
+    pub fn application_range(&self, slot: usize) -> Option<std::ops::RangeInclusive<u16>> {
+        self.current
+            .as_ref()?
+            .model
+            .sensors()
+            .iter()
+            .find(|s| s.slot == slot)?
+            .application_id_range()
+    }
+
+    pub fn group_ids(&self, selection: &[Target]) -> Result<(u8, u16), String> {
+        let ids = |target: &Target| match target {
+            Target::Sensor(slot) => self.ids(*slot),
+            _ => None,
+        };
+        let shared = selection.first().and_then(ids);
+        shared
+            .filter(|_| selection.iter().all(|target| ids(target) == shared))
+            .ok_or_else(|| "Select S.Port rows with matching Physical and Application IDs.".into())
+    }
+
+    pub fn stage_group(
+        &mut self,
+        selection: &[Target],
+        physical: &str,
+        application: &str,
+    ) -> Result<(), String> {
+        self.group_ids(selection)?;
+        let edits = selection
+            .iter()
+            .map(|target| {
+                let Target::Sensor(slot) = target else {
+                    unreachable!("validated S.Port selection")
+                };
+                self.prepare_id_edit(*slot, physical, application)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        for edit in edits {
+            self.stage_id_edit(edit);
+        }
+        self.unsaved = self.has_edits();
+        Ok(())
+    }
+
     pub fn stage(&mut self, slot: usize, physical: &str, application: &str) -> Result<(), String> {
+        let edit = self.prepare_id_edit(slot, physical, application)?;
+        self.stage_id_edit(edit);
+        self.unsaved = self.has_edits();
+        Ok(())
+    }
+
+    fn prepare_id_edit(
+        &self,
+        slot: usize,
+        physical: &str,
+        application: &str,
+    ) -> Result<Edit, String> {
         let model = &self.current.as_ref().ok_or("Open a model first.")?.model;
         let sensor = model
             .sensors()
@@ -521,18 +577,32 @@ impl Session {
         } else {
             sensor.application_id
         };
-        let edit = Edit {
+        if application_id != sensor.application_id {
+            let range = sensor
+                .application_id_range()
+                .ok_or("Application ID is read only.")?;
+            if !range.contains(&application_id) {
+                return Err(format!(
+                    "{}: Application ID must be between {:04X} and {:04X}.",
+                    sensor.name,
+                    range.start(),
+                    range.end()
+                ));
+            }
+        }
+        Ok(Edit {
             slot,
             physical_id: (physical_id as u8 != sensor.physical_id).then_some(physical_id as u8),
             application_id: (application_id != sensor.application_id).then_some(application_id),
-        };
+        })
+    }
+
+    fn stage_id_edit(&mut self, edit: Edit) {
         if edit.physical_id.is_none() && edit.application_id.is_none() {
-            self.pending.remove(&slot);
+            self.pending.remove(&edit.slot);
         } else {
-            self.pending.insert(slot, edit);
+            self.pending.insert(edit.slot, edit);
         }
-        self.unsaved = self.has_edits();
-        Ok(())
     }
 
     pub fn field(&self, path: &str) -> Option<&Field> {
@@ -770,12 +840,28 @@ impl Session {
             .map_err(|e| e.to_string())
     }
 
-    fn apply_structure(&mut self, model: Model, changes: Vec<Change>) -> Result<(), String> {
+    fn review_pending(&self) -> Result<(Model, Vec<Change>, Vec<String>), String> {
+        let model = self.model()?;
+        if self.pending.is_empty() && self.fields.is_empty() {
+            return Ok((model.clone(), Vec::new(), Vec::new()));
+        }
         let (ids, fields) = self.pending_edits();
-        let pending = self
-            .model()?
-            .preview_fields(&ids, &fields)
-            .map_err(|e| e.to_string())?;
+        model
+            .prepare_fields_for_review(&ids, &fields)
+            .map_err(|e| e.to_string())
+    }
+
+    fn apply_structure(&mut self, model: Model, changes: Vec<Change>) -> Result<(), String> {
+        let (_, pending, _) = self.review_pending()?;
+        self.apply_reviewed_structure(model, pending, changes)
+    }
+
+    fn apply_reviewed_structure(
+        &mut self,
+        model: Model,
+        pending: Vec<Change>,
+        changes: Vec<Change>,
+    ) -> Result<(), String> {
         let current = self.current.as_mut().ok_or("Open a model first.")?;
         let previous = std::mem::replace(&mut current.model, model);
         if self.original.is_none() {
@@ -826,12 +912,23 @@ impl Session {
         Ok(())
     }
 
-    pub fn copy_sensor(&mut self, slot: usize) -> Result<(), String> {
-        self.clipboard = Some(
-            self.edited_model()?
-                .copy_sensor(slot)
-                .map_err(|e| e.to_string())?,
-        );
+    pub fn copy_sensors(&mut self, selection: &[Target]) -> Result<(), String> {
+        let group = if selection.len() > 1 {
+            Some(self.group_ids(selection)?)
+        } else {
+            None
+        };
+        let (model, pending, _) = self.review_pending()?;
+        let slots = Self::selected_sensors(selection, &pending)?;
+        if slots.len() != selection.len() || slots.is_empty() {
+            return Err("Select available telemetry sensors to copy.".into());
+        }
+        let copies = slots
+            .into_iter()
+            .map(|slot| model.copy_sensor(slot))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        self.clipboard = Some((copies, group));
         Ok(())
     }
 
@@ -839,34 +936,68 @@ impl Session {
         self.clipboard.is_some()
     }
 
-    pub fn paste_sensor(&mut self) -> Result<(), String> {
-        let model = self
-            .edited_model()?
-            .paste_sensor(self.clipboard.as_ref().ok_or("Copy a sensor first.")?)
-            .map_err(|e| e.to_string())?;
-        let slot = model.telemetry_paths().len() - 1;
-        let name = model
-            .field(&format!("telemetry.sensors[{slot}].name"))
-            .map(|f| f.value.clone())
-            .unwrap_or_default();
-        self.apply_structure(
-            model,
-            vec![Change {
-                path: format!("Pasted telemetry sensor [{slot}]"),
-                before: String::new(),
-                after: name,
-            }],
-        )
+    pub fn copied_group(&self) -> Option<(usize, u8, u16)> {
+        let (copies, ids) = self.clipboard.as_ref()?;
+        ids.map(|(physical, application)| (copies.len(), physical, application))
     }
 
-    fn selected_sensors(selection: &[Target]) -> Vec<usize> {
-        selection
+    pub fn paste_sensors(&mut self, ids: Option<(&str, &str)>) -> Result<Vec<Target>, String> {
+        let (copies, _) = self.clipboard.as_ref().ok_or("Copy a sensor first.")?;
+        let ids = ids
+            .map(|(physical, application)| -> Result<_, String> {
+                let physical = parse_hex(physical, 2, "Physical ID")? as u8;
+                let application = parse_hex(application, 4, "Application ID")?;
+                Ok((physical, application))
+            })
+            .transpose()?;
+        // Apply all copies to a temporary model before changing the session.
+        let (mut model, pending, _) = self.review_pending()?;
+        let first = model.telemetry_paths().len();
+        for sensor in copies {
+            model = if let Some((physical, application)) = ids {
+                model.paste_sensor(
+                    &sensor
+                        .with_ids(physical, application)
+                        .map_err(|e| e.to_string())?,
+                )
+            } else {
+                model.paste_sensor(sensor)
+            }
+            .map_err(|e| e.to_string())?;
+        }
+        let slots = first..first + copies.len();
+        let changes = slots
+            .clone()
+            .map(|slot| Change {
+                path: format!("Pasted telemetry sensor [{slot}]"),
+                before: String::new(),
+                after: model
+                    .field(&format!("telemetry.sensors[{slot}].name"))
+                    .map(|f| f.value.clone())
+                    .unwrap_or_default(),
+            })
+            .collect();
+        self.apply_reviewed_structure(model, pending, changes)?;
+        Ok(slots.map(Target::Sensor).collect())
+    }
+
+    fn selected_sensors(selection: &[Target], pending: &[Change]) -> Result<Vec<usize>, String> {
+        let order = pending
+            .iter()
+            .find(|change| change.path == "telemetry.sensors.order")
+            .map(|change| serde_json::from_str::<Vec<usize>>(&change.after))
+            .transpose()
+            .map_err(|error| error.to_string())?;
+        Ok(selection
             .iter()
             .filter_map(|target| match target {
-                Target::Sensor(slot) => Some(*slot),
+                Target::Sensor(slot) => match &order {
+                    Some(order) => order.iter().position(|old| old == slot),
+                    None => Some(*slot),
+                },
                 _ => None,
             })
-            .collect()
+            .collect())
     }
 
     pub fn deletion_preview(
@@ -874,16 +1005,30 @@ impl Session {
         selection: &[Target],
         cascade: bool,
     ) -> Result<DeletePreview, String> {
-        let slots = Self::selected_sensors(selection);
+        let (model, pending, _) = if selection.iter().any(|t| matches!(t, Target::Sensor(_))) {
+            self.review_pending()?
+        } else {
+            (self.model()?.clone(), Vec::new(), Vec::new())
+        };
+        let slots = Self::selected_sensors(selection, &pending)?;
+        self.describe_deletion(selection, &model, &slots, cascade)
+    }
+
+    fn describe_deletion(
+        &self,
+        selection: &[Target],
+        model: &Model,
+        slots: &[usize],
+        cascade: bool,
+    ) -> Result<DeletePreview, String> {
         let mut preview = if slots.is_empty() {
             DeletePreview {
                 removed: Vec::new(),
                 blockers: Vec::new(),
             }
         } else {
-            let model = self.edited_model()?;
             let mut preview = model
-                .preview_sensor_delete(&slots, cascade)
+                .preview_sensor_delete(slots, cascade)
                 .map_err(|e| e.to_string())?;
             let graph = model.dependencies();
             for path in &mut preview.removed {
@@ -906,15 +1051,20 @@ impl Session {
         Ok(preview)
     }
 
-    pub fn delete_sensors(&mut self, selection: &[Target], cascade: bool) -> Result<(), String> {
-        let slots = Self::selected_sensors(selection);
-        if !slots.is_empty() {
-            let edited = self.edited_model()?;
+    pub fn delete_sensors(
+        &mut self,
+        selection: &[Target],
+        cascade: bool,
+        allow_warnings: bool,
+    ) -> Result<(), String> {
+        if selection.iter().any(|t| matches!(t, Target::Sensor(_))) {
+            let (edited, pending, _) = self.review_pending()?;
+            let slots = Self::selected_sensors(selection, &pending)?;
             let model = edited
-                .delete_sensors(&slots, cascade)
+                .delete_sensors_with_override(&slots, cascade, allow_warnings)
                 .map_err(|e| e.to_string())?;
             let changes = self
-                .deletion_preview(selection, cascade)?
+                .describe_deletion(selection, &edited, &slots, cascade)?
                 .removed
                 .into_iter()
                 .map(|path| Change {
@@ -923,7 +1073,7 @@ impl Session {
                     after: "Deleted".into(),
                 })
                 .collect();
-            self.apply_structure(model, changes)?;
+            self.apply_reviewed_structure(model, pending, changes)?;
         }
         for target in selection {
             if let Target::Draft(id) = target {
@@ -935,7 +1085,7 @@ impl Session {
     }
 
     pub fn dependencies(&self, target: &Target) -> Result<(String, Dependencies), String> {
-        let model = self.edited_model()?;
+        let (model, _, _) = self.review_pending()?;
         let mut graph = model.dependencies();
         let root = match target {
             Target::Sensor(slot) => format!("telemetry.sensors[{slot}]"),
@@ -969,38 +1119,38 @@ impl Session {
     }
 
     pub fn preview(&self) -> Result<Vec<Change>, String> {
-        self.check_drafts()?;
-        if let Some(original) = &self.original {
-            self.edited_model()?
-                .verify_sensor_keys(original)
-                .map_err(|e| e.to_string())?;
-        }
-        let (ids, fields) = self.pending_edits();
+        let (_, pending, _) = self.review_export()?;
         let mut changes = self.structural_changes.clone();
-        changes.extend(
-            self.model()?
-                .preview_fields(&ids, &fields)
-                .map_err(|e| e.to_string())?,
-        );
+        changes.extend(pending);
         Ok(changes)
     }
 
-    pub fn save(&mut self, path: &Path) -> Result<(), String> {
+    fn review_export(&self) -> Result<(Model, Vec<Change>, Vec<String>), String> {
+        self.check_drafts()?;
+        let (model, changes, mut warnings) = self.review_pending()?;
+        if let Some(original) = &self.original {
+            warnings = model.sensor_key_warnings(original);
+        }
+        Ok((model, changes, warnings))
+    }
+
+    pub fn export_warnings(&self) -> Result<Vec<String>, String> {
+        Ok(self.review_export()?.2)
+    }
+
+    pub fn save(&mut self, path: &Path, allow_warnings: bool) -> Result<(), String> {
         if !self.has_edits() {
             return Err("Stage a change before exporting.".into());
         }
-        self.check_drafts()?;
         let current = self.current.as_ref().ok_or("Open a model first.")?;
         if path == current.path || self.backup.as_ref().is_some_and(|m| path == m.path) {
             return Err("Choose a new filename to preserve the opened models.".into());
         }
-        if let Some(original) = &self.original {
-            self.edited_model()?.save_sensor_copy(path, original)
-        } else {
-            let (ids, fields) = self.pending_edits();
-            current.model.save_fields_copy(path, &ids, &fields)
+        let (model, _, warnings) = self.review_export()?;
+        if !allow_warnings && !warnings.is_empty() {
+            return Err(warnings.join("\n"));
         }
-        .map_err(|e| e.to_string())?;
+        model.save_decoded_copy(path).map_err(|e| e.to_string())?;
         self.last_export = Some(path.into());
         self.unsaved = false;
         Ok(())
@@ -1030,31 +1180,102 @@ mod tests {
     }
 
     #[test]
+    fn bulk_validation_leaves_pending_edits_and_clipboard_intact() {
+        let mut session = Session::default();
+        session.open(&fixture("xact-matrix.bin"), None).unwrap();
+        let group: Vec<_> = (0..6).map(Target::Sensor).collect();
+        let mixed = [Target::Sensor(0), Target::Sensor(6)];
+        session.copy_sensors(&group).unwrap();
+        assert!(session.copy_sensors(&mixed).is_err());
+        assert_eq!(session.copied_group(), Some((6, 3, 0x6800)));
+        assert!(session.stage_group(&group, "04", "6810").is_err());
+        assert!(session.stage_group(&mixed, "04", "6804").is_err());
+        assert!(session.stage(0, "03", "6810").is_err());
+        assert!(session.paste_sensors(Some(("04", "6810"))).is_err());
+        assert!(!session.has_edits());
+        assert_eq!(session.model().unwrap().sensors().len(), 96);
+        session.stage_group(&group, "03", "6804").unwrap();
+        assert_eq!(session.pending.len(), 6);
+        for target in &group {
+            session.remove(target);
+        }
+        assert!(!session.has_edits());
+        let pasted = session.paste_sensors(Some(("04", "680F"))).unwrap();
+        assert_eq!(pasted, (96..102).map(Target::Sensor).collect::<Vec<_>>());
+        assert_eq!(session.ids(0), Some((3, 0x6800)));
+        assert_eq!(session.ids(96), Some((4, 0x680f)));
+        assert!(session.export_warnings().unwrap().is_empty());
+    }
+
+    #[test]
     fn mixes_loaded_pasted_and_blank_selections_then_reopens_the_export() {
         let mut session = Session::default();
         let original = fixture("layout-references.bin");
         session.open(&original, None).unwrap();
         let blank = session.add_draft();
         assert!(session.preview().unwrap_err().contains("Routing"));
-        session.copy_sensor(0).unwrap();
-        session.paste_sensor().unwrap();
+        session.copy_sensors(&[Target::Sensor(0)]).unwrap();
+        session.paste_sensors(None).unwrap();
         assert!(session.preview().is_err());
         let selection = [Target::Draft(blank), Target::Sensor(1), Target::Sensor(2)];
         let preview = session.deletion_preview(&selection, true).unwrap();
         assert_eq!(preview.removed.len(), 5);
         assert!(preview.blockers.is_empty());
-        assert!(session.delete_sensors(&selection, false).is_err());
+        assert!(session.delete_sensors(&selection, false, false).is_err());
         assert_eq!(session.rows(&View::Telemetry, "").len(), 4);
-        session.delete_sensors(&selection, true).unwrap();
+        session.delete_sensors(&selection, true, false).unwrap();
         let dir = std::env::temp_dir().join(format!("ethos-session-delete-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         let path = dir.join("export.bin");
-        session.save(&path).unwrap();
+        session.save(&path, false).unwrap();
         let reopened = Model::open(&path).unwrap();
         assert_eq!(reopened.sensors().len(), 1);
         assert_eq!(reopened.field("timers.count").unwrap().value, "2");
         assert_eq!(Model::open(&original).unwrap().sensors().len(), 2);
         std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn pending_key_conflict_can_be_overridden_or_resolved_by_deleting_the_other_sensor() {
+        let mut session = Session::default();
+        session
+            .open(&fixture("layout-references.bin"), None)
+            .unwrap();
+        for (name, physical) in [("Keep sensor", "05"), ("Delete sensor", "06")] {
+            let id = session.add_draft();
+            let draft = SensorDraft {
+                values: [name, "0", "1", "0", "0", physical, "6803"].map(str::to_owned),
+            };
+            session.update_draft(id, draft).unwrap();
+        }
+        session.stage(2, "06", "6803").unwrap();
+        assert!(session.export_warnings().unwrap()[0].contains("duplicate S.Port key"));
+        let dir =
+            std::env::temp_dir().join(format!("ethos-session-conflict-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("with-warning.bin");
+        assert!(session.save(&path, false).is_err());
+        assert!(!path.exists());
+        session.save(&path, true).unwrap();
+        assert_eq!(Model::open(&path).unwrap().sensors()[2].physical_id, 6);
+
+        let selection = [Target::Sensor(3)];
+        assert!(session
+            .deletion_preview(&selection, false)
+            .unwrap()
+            .blockers
+            .is_empty());
+        session.delete_sensors(&selection, false, false).unwrap();
+        assert!(session.export_warnings().unwrap().is_empty());
+        let resolved = dir.join("resolved.bin");
+        session.save(&resolved, false).unwrap();
+        let reopened = Model::open(&resolved).unwrap();
+        assert_eq!(reopened.sensors().len(), 3);
+        assert_eq!(reopened.sensors()[2].name, "Keep sensor");
+        assert_eq!(reopened.sensors()[2].physical_id, 6);
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_file(resolved).unwrap();
         std::fs::remove_dir(dir).unwrap();
     }
 
@@ -1133,7 +1354,7 @@ mod tests {
         session.open(&current, Some(&backup)).unwrap();
         session.stage(0, "03", "6803").unwrap();
         for dest in [&current, &backup, &alias] {
-            assert!(session.save(dest).is_err());
+            assert!(session.save(dest, false).is_err());
         }
         assert_eq!(fs::read(&current).unwrap(), baseline[0]);
         assert_eq!(fs::read(&backup).unwrap(), baseline[1]);

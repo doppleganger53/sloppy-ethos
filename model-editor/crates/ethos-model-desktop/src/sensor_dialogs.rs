@@ -8,11 +8,12 @@ fn window(
     owner: &nwg::Window,
     title: &str,
     size: (i32, i32),
+    flags: nwg::WindowFlags,
 ) -> Result<nwg::Window, nwg::NwgError> {
     let mut window = nwg::Window::default();
     nwg::Window::builder()
         .parent(Some(owner))
-        .flags(nwg::WindowFlags::WINDOW)
+        .flags(nwg::WindowFlags::WINDOW | flags)
         .title(title)
         .size(size)
         .center(true)
@@ -59,7 +60,12 @@ pub struct SensorForm {
 
 impl SensorForm {
     pub fn build(owner: &nwg::Window) -> Result<Self, nwg::NwgError> {
-        let window = window(owner, "Sensor settings", (510, 365))?;
+        let window = window(
+            owner,
+            "Sensor settings",
+            (510, 395),
+            nwg::WindowFlags::empty(),
+        )?;
         let mut labels = Vec::new();
         let mut fields = Vec::new();
         for (index, title) in SENSOR_FIELDS.iter().enumerate() {
@@ -126,9 +132,76 @@ impl SensorForm {
     }
 }
 
+pub struct PasteDialog {
+    pub window: nwg::Window,
+    pub physical: nwg::TextInput,
+    pub application: nwg::TextInput,
+    pub apply: nwg::Button,
+    pub close: nwg::Button,
+    pub feedback: nwg::Label,
+    _labels: Vec<nwg::Label>,
+}
+
+impl PasteDialog {
+    pub fn build(owner: &nwg::Window) -> Result<Self, nwg::NwgError> {
+        let window = window(
+            owner,
+            "Paste telemetry sensors",
+            (500, 260),
+            nwg::WindowFlags::empty(),
+        )?;
+        let mut feedback = nwg::Label::default();
+        nwg::Label::builder()
+            .parent(&window)
+            .position((14, 88))
+            .size((462, 60))
+            .build(&mut feedback)?;
+        let mut labels = Vec::new();
+        let mut inputs = [nwg::TextInput::default(), nwg::TextInput::default()];
+        for ((title, y), input) in [("Physical ID (hex)", 14), ("Application ID (hex)", 50)]
+            .into_iter()
+            .zip(&mut inputs)
+        {
+            let mut label = nwg::Label::default();
+            nwg::Label::builder()
+                .parent(&window)
+                .position((14, y))
+                .size((210, 28))
+                .text(title)
+                .build(&mut label)?;
+            labels.push(label);
+            nwg::TextInput::builder()
+                .parent(&window)
+                .position((230, y))
+                .size((246, 28))
+                .build(input)?;
+        }
+        let [physical, application] = inputs;
+        Ok(Self {
+            apply: button(&window, "Paste group", (220, 162))?,
+            close: button(&window, "Cancel", (352, 162))?,
+            window,
+            physical,
+            application,
+            feedback,
+            _labels: labels,
+        })
+    }
+
+    pub fn open(&self, owner: &nwg::Window, count: usize, physical: u8, application: u16) {
+        self.physical.set_text(&format!("{physical:02X}"));
+        self.application.set_text(&format!("{application:04X}"));
+        self.feedback
+            .set_text(&format!("Paste {count} sensors with these IDs."));
+        show(owner, &self.window);
+        self.physical.set_focus();
+    }
+}
+
 pub struct DeleteDialog {
     pub window: nwg::Window,
     pub cascade: nwg::CheckBox,
+    pub allow_warnings: nwg::CheckBox,
     pub apply: nwg::Button,
     pub close: nwg::Button,
     pub selection: RefCell<Vec<Target>>,
@@ -137,14 +210,26 @@ pub struct DeleteDialog {
 
 impl DeleteDialog {
     pub fn build(owner: &nwg::Window) -> Result<Self, nwg::NwgError> {
-        let window = window(owner, "Delete telemetry sensors", (640, 435))?;
+        let window = window(
+            owner,
+            "Delete telemetry sensors",
+            (640, 460),
+            nwg::WindowFlags::RESIZABLE,
+        )?;
         let mut cascade = nwg::CheckBox::default();
         nwg::CheckBox::builder()
             .parent(&window)
             .text("Cascade delete")
             .position((14, 12))
-            .size((220, 27))
+            .size((160, 27))
             .build(&mut cascade)?;
+        let mut allow_warnings = nwg::CheckBox::default();
+        nwg::CheckBox::builder()
+            .parent(&window)
+            .text("Allow dependency warnings")
+            .position((182, 12))
+            .size((290, 27))
+            .build(&mut allow_warnings)?;
         let mut preview = nwg::TextBox::default();
         nwg::TextBox::builder()
             .parent(&window)
@@ -157,18 +242,36 @@ impl DeleteDialog {
             )
             .readonly(true)
             .build(&mut preview)?;
-        Ok(Self {
-            apply: button(&window, "Stage deletion", (366, 389))?,
-            close: button(&window, "Cancel", (498, 389))?,
+        let dialog = Self {
+            apply: button(&window, "Stage deletion", (0, 0))?,
+            close: button(&window, "Cancel", (0, 0))?,
             window,
             cascade,
+            allow_warnings,
             preview,
             selection: RefCell::default(),
-        })
+        };
+        dialog.layout();
+        Ok(dialog)
+    }
+
+    pub fn layout(&self) {
+        let (width, height) = self.window.size();
+        self.preview.set_size(
+            width.saturating_sub(28).max(1),
+            height.saturating_sub(104).max(1),
+        );
+        let footer = height as i32 - 44;
+        self.apply.set_position(width as i32 - 278, footer);
+        self.close.set_position(width as i32 - 146, footer);
     }
 
     pub fn cascade_enabled(&self) -> bool {
         self.cascade.check_state() == nwg::CheckBoxState::Checked
+    }
+
+    pub fn warnings_allowed(&self) -> bool {
+        self.allow_warnings.check_state() == nwg::CheckBoxState::Checked
     }
 
     pub fn preview(&self, preview: Result<DeletePreview, String>) {
@@ -181,11 +284,13 @@ impl DeleteDialog {
                         preview.removed.len()
                     )
                 } else {
-                    format!("Resolve these references before staging\r\n\r\n{}\r\n\r\nSelected for removal\r\n\r\n{list}", preview.blockers.join("\r\n"))
+                    format!("Dependency warnings\r\n\r\n{}\r\n\r\nAllow dependency warnings to clear known references to deleted objects and proceed with incomplete coverage. Unknown references may break.\r\n\r\nSelected for removal\r\n\r\n{list}", preview.blockers.join("\r\n"))
                 };
                 self.preview.set_text(&message);
-                self.apply
-                    .set_enabled(preview.blockers.is_empty() && !preview.removed.is_empty());
+                self.apply.set_enabled(
+                    (preview.blockers.is_empty() || self.warnings_allowed())
+                        && !preview.removed.is_empty(),
+                );
             }
             Err(error) => {
                 self.preview.set_text(&error);
@@ -243,7 +348,7 @@ pub struct DependencyDialog {
 
 impl DependencyDialog {
     pub fn build(owner: &nwg::Window) -> Result<Self, nwg::NwgError> {
-        let window = window(owner, "Dependencies", (650, 475))?;
+        let window = window(owner, "Dependencies", (650, 505), nwg::WindowFlags::empty())?;
         let mut references = nwg::RadioButton::default();
         let mut referenced_by = nwg::RadioButton::default();
         nwg::RadioButton::builder()
