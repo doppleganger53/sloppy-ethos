@@ -46,7 +46,7 @@ The dependency tree covers decoded model sources and curve selectors. The delete
 | Target | Supported workflow |
 | --- | --- |
 | Windows x64 | Native desktop browser, diff, staging and copy export |
-| FrSky X20 Pro AW FCC plane models, format `0.1.37` | Offline operations on structures verified in the [format and fixture matrix](FORMAT.md) |
+| FrSky X20 Pro AW FCC plane models, format `0.1.37` | Offline operations on structures verified in the [format and fixture matrix](FORMAT.md) and [variant and enum catalog](SCHEMA_CATALOG.md) |
 | X20 Pro AW FCC Glider, Helicopter, Multi and Other, format `0.1.37` | Browse and compare the verified layouts and repair existing S.Port IDs. Other fields are read-only in these categories. |
 | Plane RF modules | Browse Twin Lite Pro, XJT Lite, the three verified R9M Lite variants, PPM and SBUS. Authoring includes the verified PPM/SBUS channel spans. |
 | Existing S.Port telemetry | Physical IDs `00–1B`. The editor displays the verified Application ID range for the selected XACT sensor. The editor displays each field's edit capability. |

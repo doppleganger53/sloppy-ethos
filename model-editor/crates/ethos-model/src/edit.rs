@@ -553,7 +553,12 @@ impl Model {
                     .find(|f| f.path == "rf.module_types[0]")
                     .expect("module type checked during decode");
                 let stored = if bytes[0] == 1 { 11u8 } else { 255 };
-                patches.push(Patch::new(header, vec![stored], stored.to_string()));
+                let after = if stored == 11 {
+                    "X20 Pro AW internal module"
+                } else {
+                    "Off"
+                };
+                patches.push(Patch::new(header, vec![stored], after.into()));
             }
             if self.bytes[field.range.clone()] != bytes
                 || (field.encoding == Some(super::EditFormat::CurvePoints)

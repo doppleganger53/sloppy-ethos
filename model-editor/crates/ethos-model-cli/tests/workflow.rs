@@ -108,3 +108,24 @@ fn bad_version_and_existing_source_are_protected() {
         fs::read(fixture("throttle-before")).unwrap()
     );
 }
+
+#[test]
+fn inspect_marks_opaque_and_unresolved_enums_explicitly() {
+    let out = cli(&["inspect".as_ref(), fixture("default").as_ref()]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    let airframe = text
+        .lines()
+        .find(|line| line.contains("model.airframe_options"))
+        .expect("airframe_options line");
+    assert!(airframe.ends_with("[opaque]"), "{airframe}");
+    let failsafe = text
+        .lines()
+        .find(|line| line.contains("rf.modules[0].failsafe_mode"))
+        .expect("failsafe_mode line");
+    assert!(failsafe.ends_with("[unresolved enum]"), "{failsafe}");
+}

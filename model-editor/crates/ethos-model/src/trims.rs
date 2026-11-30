@@ -17,8 +17,13 @@ fn definition(c: &mut Cursor<'_>, f: &mut Vec<Field>, path: &str) -> Result<()> 
             Value::Enum {
                 raw: step.into(),
                 label: match step {
+                    0 => Some("Exponential".into()),
+                    1 => Some("Extra fine".into()),
                     2 => Some("Fine".into()),
                     3 => Some("Medium".into()),
+                    4 => Some("Coarse".into()),
+                    5 => Some("Extra coarse".into()),
+                    6 => Some("Custom".into()),
                     _ => None,
                 },
             },
@@ -55,7 +60,7 @@ fn definition(c: &mut Cursor<'_>, f: &mut Vec<Field>, path: &str) -> Result<()> 
         name,
     ));
     byte(c, f, "Trims", &format!("{path}.custom_step"))?;
-    byte(c, f, "Trims", &format!("{path}.play_audio"))?;
+    super::prefix::on_off(c, f, "Trims", &format!("{path}.play_audio"), false)?;
     match style {
         0 | 3 => {
             let p = c.pos;

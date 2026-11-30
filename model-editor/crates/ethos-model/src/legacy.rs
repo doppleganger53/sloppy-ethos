@@ -80,11 +80,25 @@ impl<'a> Cursor<'a> {
                 let prefix = match cat {
                     1 if options == 0 && member == 0 => Some("Always on"),
                     8 => Some("Analog"),
+                    9 => Some("Switch"),
                     10 => Some("Switch position"),
+                    12 => Some("Function switch"),
+                    13 => Some("Logic switch"),
+                    14 => Some("Trim"),
+                    15 => Some("Trim position"),
                     16 => Some("Output channel"),
+                    17 => Some("Variable"),
+                    18 => Some("Gyro"),
+                    19 => Some("Gyro switch"),
+                    20 => Some("Trainer"),
                     21 => Some("Timer slot"),
                     22 => Some("Telemetry slot"),
+                    23 => Some("Telemetry alive"),
+                    24 => Some("Flight mode"),
+                    25 => Some("Flight value"),
+                    26 => Some("System"),
                     27 => Some("System event"),
+                    29 => Some("Lua source"),
                     _ => None,
                 };
                 let s = match prefix {
@@ -131,6 +145,58 @@ impl<'a> Cursor<'a> {
         Ok(n.into())
     }
 }
+fn display_unit_label(unit: u8) -> Option<&'static str> {
+    Some(match unit {
+        0 => "None",
+        1 => "mV",
+        2 => "V",
+        3 => "mA",
+        4 => "A",
+        5 => "mAh",
+        6 => "Ah",
+        7 => "mW",
+        8 => "W",
+        9 => "cm",
+        10 => "m",
+        11 => "km",
+        12 => "ft",
+        13 => "cm/s",
+        14 => "m/s",
+        15 => "m/min",
+        16 => "ft/s",
+        17 => "ft/min",
+        18 => "km/h",
+        19 => "mph",
+        20 => "kt",
+        21 => "°C",
+        22 => "°F",
+        23 => "%",
+        24 => "us",
+        25 => "ms",
+        26 => "s",
+        27 => "min",
+        28 => "h",
+        29 => "dB",
+        30 => "dBm",
+        31 => "Hz",
+        32 => "MHz",
+        33 => "G",
+        34 => "°",
+        35 => "rad",
+        36 => "mL",
+        37 => "mL/min",
+        38 => "mL/pulse",
+        39 => "RPM",
+        40 => "°/s",
+        41 => "Pa",
+        42 => "kPa",
+        43 => "MPa",
+        44 => "bar",
+        45 => "PSI",
+        _ => return None,
+    })
+}
+
 fn read_telemetry(
     cur: &mut Cursor<'_>,
     fields: &mut Vec<Field>,
@@ -162,11 +228,17 @@ fn read_telemetry(
         let flags = cur.byte()?;
         let limits = cur.bytes(8)?;
         let (reset, v, display) = cur.source()?;
-        fields.push(Field::number(
+        fields.push(super::prefix::enumeration(
             "Telemetry",
             format!("{root}.variant"),
             start..start + 1,
-            tag,
+            tag.into(),
+            match tag {
+                0 => Some("S.Port"),
+                1 => Some("Calculated"),
+                2 => Some("DIY"),
+                _ => None,
+            },
         ));
         fields.push(
             Field::new(
@@ -179,11 +251,12 @@ fn read_telemetry(
             )
             .writable(super::EditFormat::Label15),
         );
-        fields.push(Field::number(
+        fields.push(super::prefix::enumeration(
             "Telemetry",
             format!("{root}.display_unit"),
             common_start..common_start + 1,
-            unit,
+            unit.into(),
+            display_unit_label(unit),
         ));
         fields.push(Field::number(
             "Telemetry",
@@ -257,6 +330,13 @@ fn read_telemetry(
                     format!("{app:04X}"),
                     super::sport_catalog::application_range(app, key[4]).is_some(),
                 ));
+                if suffix_start < cur.pos {
+                    fields.push(Field::opaque(
+                        "Telemetry",
+                        format!("{root}.parameters"),
+                        suffix_start..cur.pos,
+                    ));
+                }
                 sensors.push(Sensor {
                     slot,
                     name,
@@ -269,63 +349,210 @@ fn read_telemetry(
                     range: start..cur.pos,
                 });
             }
-            (1, 0) => {
-                let (r, v, s) = cur.source()?;
-                fields.push(Field::new(
+            (1, _) => {
+                fields.push(super::prefix::enumeration(
                     "Telemetry",
-                    format!("{root}.source"),
-                    r,
-                    v,
-                    s,
-                    false,
+                    format!("{root}.formula"),
+                    start + 1..start + 2,
+                    subtype.into(),
+                    match subtype {
+                        0 => Some("Consumption"),
+                        1 => Some("Distance"),
+                        2 => Some("Trip"),
+                        3 => Some("Multi LiPo"),
+                        4 => Some("Percent"),
+                        5 => Some("Power"),
+                        6 => Some("Custom"),
+                        _ => None,
+                    },
                 ));
-                let flag = cur.byte()?;
-                if flag > 1 {
-                    return Err(cur.unsupported("consumption persistence flag"));
-                }
-                if flag == 1 {
-                    cur.bytes(4)?;
-                }
-            }
-            (1, 6) => {
-                let (r, v, s) = cur.source()?;
-                fields.push(Field::new(
+                fields.push(Field::opaque(
                     "Telemetry",
-                    format!("{root}.first_source"),
-                    r,
-                    v,
-                    s,
-                    false,
+                    format!("{root}.key_reserved"),
+                    start + 2..start + 8,
                 ));
-                let n = cur.word()?;
-                for i in 0..n {
-                    super::prefix::source(
-                        cur,
-                        fields,
-                        "Telemetry",
-                        &format!("{root}.operations[{i}].source"),
-                    )?;
-                    cur.byte()?;
+                match subtype {
+                    0 | 2 => {
+                        super::prefix::source(cur, fields, "Telemetry", &format!("{root}.source"))?;
+                        let flag = super::prefix::on_off(
+                            cur,
+                            fields,
+                            "Telemetry",
+                            &format!("{root}.persistent"),
+                            false,
+                        )?;
+                        if flag > 1 {
+                            return Err(cur.unsupported("calculated persistence flag"));
+                        }
+                        if flag == 1 {
+                            let at = cur.pos;
+                            let val = cur.dword()? as i32;
+                            fields.push(Field::number(
+                                "Telemetry",
+                                format!("{root}.stored_value"),
+                                at..cur.pos,
+                                val,
+                            ));
+                        }
+                    }
+                    1 => {
+                        super::prefix::source(
+                            cur,
+                            fields,
+                            "Telemetry",
+                            &format!("{root}.gps_source"),
+                        )?;
+                        super::prefix::source(
+                            cur,
+                            fields,
+                            "Telemetry",
+                            &format!("{root}.altitude_source"),
+                        )?;
+                        let flag = super::prefix::on_off(
+                            cur,
+                            fields,
+                            "Telemetry",
+                            &format!("{root}.persistent"),
+                            false,
+                        )?;
+                        if flag != 0 {
+                            return Err(cur.unsupported("persistent distance sensor origin bytes"));
+                        }
+                    }
+                    3 => {
+                        let n = super::prefix::byte(
+                            cur,
+                            fields,
+                            "Telemetry",
+                            &format!("{root}.sources.count"),
+                        )?;
+                        if n > 4 {
+                            return Err(cur.unsupported("multi LiPo source count exceeds 4"));
+                        }
+                        for j in 0..n {
+                            super::prefix::source(
+                                cur,
+                                fields,
+                                "Telemetry",
+                                &format!("{root}.sources[{j}]"),
+                            )?;
+                        }
+                    }
+                    4 => {
+                        super::prefix::source(cur, fields, "Telemetry", &format!("{root}.source"))?;
+                        let invert = super::prefix::on_off(
+                            cur,
+                            fields,
+                            "Telemetry",
+                            &format!("{root}.invert"),
+                            false,
+                        )?;
+                        if invert > 1 {
+                            return Err(cur.unsupported("percent sensor invert flag"));
+                        }
+                    }
+                    5 => {
+                        super::prefix::source(
+                            cur,
+                            fields,
+                            "Telemetry",
+                            &format!("{root}.voltage_source"),
+                        )?;
+                        super::prefix::source(
+                            cur,
+                            fields,
+                            "Telemetry",
+                            &format!("{root}.current_source"),
+                        )?;
+                    }
+                    6 => {
+                        super::prefix::source(
+                            cur,
+                            fields,
+                            "Telemetry",
+                            &format!("{root}.first_source"),
+                        )?;
+                        let at = cur.pos;
+                        let n = cur.word()?;
+                        fields.push(Field::number(
+                            "Telemetry",
+                            format!("{root}.operations.count"),
+                            at..cur.pos,
+                            n,
+                        ));
+                        for i in 0..n {
+                            super::prefix::source(
+                                cur,
+                                fields,
+                                "Telemetry",
+                                &format!("{root}.operations[{i}].source"),
+                            )?;
+                            let op_at = cur.pos;
+                            let op = cur.byte()?;
+                            fields.push(super::prefix::enumeration(
+                                "Telemetry",
+                                format!("{root}.operations[{i}].operator"),
+                                op_at..cur.pos,
+                                op.into(),
+                                match op {
+                                    0 => Some("Add"),
+                                    _ => None,
+                                },
+                            ));
+                        }
+                    }
+                    _ => {
+                        return Err(cur.unsupported(&format!("calculated sensor subtype {subtype}")))
+                    }
                 }
             }
             (2, _) => {
-                cur.bytes(12)?;
+                for (i, label) in ["module", "band", "routing", "sub_id"]
+                    .into_iter()
+                    .enumerate()
+                {
+                    fields.push(Field::number(
+                        "Telemetry",
+                        format!("{root}.{label}"),
+                        start + i + 1..start + i + 2,
+                        key[i + 1],
+                    ));
+                }
+                let phys = key[5];
+                fields.push(Field::new(
+                    "Telemetry",
+                    format!("{root}.physical_id"),
+                    start + 5..start + 6,
+                    Value::Integer(phys.into()),
+                    format!("{phys:02X}"),
+                    false,
+                ));
+                let app = u16::from_le_bytes([key[6], key[7]]);
+                fields.push(Field::new(
+                    "Telemetry",
+                    format!("{root}.application_id"),
+                    start + 6..start + 8,
+                    Value::Integer(app.into()),
+                    format!("{app:04X}"),
+                    false,
+                ));
+                let delay_at = cur.pos;
+                let lost_delay = cur.word()?;
+                fields.push(Field::number(
+                    "Telemetry",
+                    format!("{root}.lost_delay"),
+                    delay_at..cur.pos,
+                    lost_delay,
+                ));
+                let rest_at = cur.pos;
+                cur.bytes(10)?;
+                fields.push(Field::opaque(
+                    "Telemetry",
+                    format!("{root}.parameters"),
+                    rest_at..cur.pos,
+                ));
             }
-            _ => return Err(cur.unsupported(&format!("calculated sensor subtype {subtype}"))),
-        }
-        if tag != 0 {
-            fields.push(Field::opaque(
-                "Telemetry",
-                format!("{root}.key"),
-                start + 1..start + 8,
-            ));
-        }
-        if suffix_start < cur.pos {
-            fields.push(Field::opaque(
-                "Telemetry",
-                format!("{root}.parameters"),
-                suffix_start..cur.pos,
-            ));
+            _ => unreachable!(),
         }
         cur.record(root, start);
     }

@@ -109,14 +109,18 @@ fn run(opts: Options) -> Result<()> {
                 );
             } else {
                 for f in m.fields() {
+                    let tag = if f.is_opaque() {
+                        "  [opaque]"
+                    } else if f.is_unresolved_enum() {
+                        "  [unresolved enum]"
+                    } else if f.editable {
+                        "  editable"
+                    } else {
+                        ""
+                    };
                     println!(
-                        "{}  {} = {}  [0x{:X}..0x{:X}){}",
-                        f.section,
-                        f.path,
-                        f.value,
-                        f.range.start,
-                        f.range.end,
-                        if f.editable { "  editable" } else { "" }
+                        "{}  {} = {}  [0x{:X}..0x{:X}){tag}",
+                        f.section, f.path, f.value, f.range.start, f.range.end,
                     );
                 }
                 for warning in m.warnings() {

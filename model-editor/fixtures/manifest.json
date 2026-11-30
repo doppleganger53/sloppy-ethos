@@ -11363,6 +11363,1057 @@
           }
         ]
       }
+    },
+    {
+      "file": "logic-abs-gt.bin",
+      "requested": "Select the |a|>x logic switch variant.",
+      "accepted": [],
+      "bytes": 476,
+      "sha256": "231e4bee4f15072036b8abca4afe3c39bfcf0ca403648d5762e5238f4a0ee2b6",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "expectedSettings": {
+        "logicSwitches.0.key": "abs_gt"
+      },
+      "compareWith": "logic-switch.bin",
+      "changes": {
+        "ranges": [
+          {
+            "start": 14,
+            "end": 16
+          },
+          {
+            "start": 288,
+            "end": 289
+          }
+        ]
+      }
+    },
+    {
+      "file": "logic-abs-lt.bin",
+      "requested": "Select the |a|<x logic switch variant.",
+      "accepted": [],
+      "bytes": 476,
+      "sha256": "73bad8bfe8bbefe0f4cc4bee78299e01e058b4f484b23c877d704f89d685639a",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "expectedSettings": {
+        "logicSwitches.0.key": "abs_lt"
+      },
+      "compareWith": "logic-switch.bin",
+      "changes": {
+        "ranges": [
+          {
+            "start": 14,
+            "end": 16
+          },
+          {
+            "start": 288,
+            "end": 289
+          }
+        ]
+      }
+    },
+    {
+      "file": "logic-delta.bin",
+      "requested": "Select the Delta logic switch variant with trailing check interval.",
+      "accepted": [],
+      "bytes": 477,
+      "sha256": "af16d0c46b3a353b2e870fab7187dd96fd1d1ec30f2b0c2a016ff18b26228002",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "expectedSettings": {
+        "logicSwitches.0.key": "delta_gt",
+        "logicSwitches.0.checkInterval": 10
+      },
+      "compareWith": "logic-switch.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          288,
+          311
+        ],
+        "afterPayloadSpan": [
+          288,
+          312
+        ]
+      }
+    },
+    {
+      "file": "logic-abs-delta.bin",
+      "requested": "Select the |Delta| logic switch variant with trailing check interval.",
+      "accepted": [],
+      "bytes": 477,
+      "sha256": "9c069fa9c5fd835580b4f3b3159c625889eaa71798a7f18bd41a472367ffac8a",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "expectedSettings": {
+        "logicSwitches.0.key": "abs_delta_gt",
+        "logicSwitches.0.checkInterval": 10
+      },
+      "compareWith": "logic-switch.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          288,
+          311
+        ],
+        "afterPayloadSpan": [
+          288,
+          312
+        ]
+      }
+    },
+    {
+      "file": "logic-range.bin",
+      "requested": "Select the Range logic switch variant.",
+      "accepted": [],
+      "bytes": 477,
+      "sha256": "bc4bef98dd0a648657722f9367bd9c48a19c29fc023d46e67acddcf29612ae22",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "expectedSettings": {
+        "logicSwitches.0.key": "range"
+      },
+      "compareWith": "logic-switch.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          288,
+          304
+        ],
+        "afterPayloadSpan": [
+          288,
+          305
+        ]
+      }
+    },
+    {
+      "file": "logic-sticky.bin",
+      "requested": "Select the Sticky logic switch variant.",
+      "accepted": [],
+      "bytes": 479,
+      "sha256": "a97a875ae514f2631736abe2acb89a436e9fcf958b86292255ee26779292211c",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "expectedSettings": {
+        "logicSwitches.0.key": "sticky"
+      },
+      "compareWith": "logic-switch.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          288,
+          305
+        ],
+        "afterPayloadSpan": [
+          288,
+          308
+        ]
+      }
+    },
+    {
+      "file": "logic-edge.bin",
+      "requested": "Select the Edge logic switch variant.",
+      "accepted": [],
+      "bytes": 477,
+      "sha256": "1f3e58478842c4a3b06eafb01df74c230ef3cb67af49e2b6f7a471a3c5d6aa98",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "expectedSettings": {
+        "logicSwitches.0.key": "edge"
+      },
+      "compareWith": "logic-switch.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          288,
+          304
+        ],
+        "afterPayloadSpan": [
+          288,
+          305
+        ]
+      }
+    },
+    {
+      "file": "sf-screenshot.bin",
+      "requested": "Create the Screenshot special function.",
+      "accepted": [],
+      "bytes": 457,
+      "sha256": "c674c15fa51248ba06e971734e1412461af4adf1119a20c8f899e862a4cda6c7",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "expectedSettings": {
+        "functions.0.key": "screenshot"
+      },
+      "compareWith": "special-function.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          292,
+          297
+        ],
+        "afterPayloadSpan": [
+          292,
+          296
+        ]
+      }
+    },
+    {
+      "file": "sf-set-failsafe.bin",
+      "requested": "Create the Set failsafe special function.",
+      "accepted": [],
+      "bytes": 458,
+      "sha256": "649ae70670b26dc770fe19635fc38e95631c62de2d810d91753da2d5a8b45a15",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "expectedSettings": {
+        "functions.0.key": "set_failsafe",
+        "functions.0.module": 0
+      },
+      "compareWith": "special-function.bin",
+      "changes": {
+        "ranges": [
+          {
+            "start": 14,
+            "end": 16
+          },
+          {
+            "start": 292,
+            "end": 293
+          }
+        ]
+      }
+    },
+    {
+      "file": "sf-play-audio.bin",
+      "requested": "Create the Play audio special function.",
+      "accepted": [],
+      "bytes": 469,
+      "sha256": "006a519da0285d081ac89fe6817f626bfaa7ba36d701dbcf160ae1f01cb0e13e",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "expectedSettings": {
+        "functions.0.key": "play_audio"
+      },
+      "compareWith": "special-function.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          292,
+          296
+        ],
+        "afterPayloadSpan": [
+          292,
+          307
+        ]
+      }
+    },
+    {
+      "file": "sf-play-haptic.bin",
+      "requested": "Create the Play haptic special function.",
+      "accepted": [],
+      "bytes": 468,
+      "sha256": "2d432ec3f23d836b7095c7d3a9d4bd6c8d0d6209bfb9cd1e5d0ff81e0414ee18",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "expectedSettings": {
+        "functions.0.key": "play_haptic"
+      },
+      "compareWith": "special-function.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          292,
+          296
+        ],
+        "afterPayloadSpan": [
+          292,
+          306
+        ]
+      }
+    },
+    {
+      "file": "sf-write-logs.bin",
+      "requested": "Create the Write logs special function.",
+      "accepted": [],
+      "bytes": 462,
+      "sha256": "d24975efb276614fc8916ae106fcbda78e454363f62a3c6add8c15a265f75d1e",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "expectedSettings": {
+        "functions.0.key": "write_logs",
+        "functions.0.writeInterval": 25
+      },
+      "compareWith": "special-function.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          292,
+          300
+        ],
+        "afterPayloadSpan": [
+          292,
+          304
+        ]
+      }
+    },
+    {
+      "file": "sf-play-text.bin",
+      "requested": "Create the Play text special function.",
+      "accepted": [],
+      "bytes": 466,
+      "sha256": "4dfb978599b614dd52aa4487def9ee0cb62c9a89fd8a479135be35ece2f8c26a",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "expectedSettings": {
+        "functions.0.key": "play_text"
+      },
+      "compareWith": "special-function.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          292,
+          296
+        ],
+        "afterPayloadSpan": [
+          292,
+          304
+        ]
+      }
+    },
+    {
+      "file": "sf-go-to-screen.bin",
+      "requested": "Create the Go to screen special function.",
+      "accepted": [],
+      "bytes": 458,
+      "sha256": "076db410d648823e28daec45593d314cff9db9a757e257ae0f169a0847f8c366",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "expectedSettings": {
+        "functions.0.key": "go_to_screen"
+      },
+      "compareWith": "special-function.bin",
+      "changes": {
+        "ranges": [
+          {
+            "start": 14,
+            "end": 16
+          },
+          {
+            "start": 292,
+            "end": 293
+          }
+        ]
+      }
+    },
+    {
+      "file": "sf-lock-touchscreen.bin",
+      "requested": "Create the Lock touchscreen special function.",
+      "accepted": [],
+      "bytes": 457,
+      "sha256": "b148739695464f5584b8c744a0fadc53f5bb830efbb78551370f3e226c5594d3",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "expectedSettings": {
+        "functions.0.key": "lock_touchscreen"
+      },
+      "compareWith": "special-function.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          292,
+          297
+        ],
+        "afterPayloadSpan": [
+          292,
+          296
+        ]
+      }
+    },
+    {
+      "file": "sf-load-model.bin",
+      "requested": "Create the Load model special function.",
+      "accepted": [],
+      "bytes": 459,
+      "sha256": "70be9f198d1ef2895e3232d676216724249c5676385317ab09d0e607f03166d7",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "expectedSettings": {
+        "functions.0.key": "load_model"
+      },
+      "compareWith": "special-function.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          292,
+          296
+        ],
+        "afterPayloadSpan": [
+          292,
+          297
+        ]
+      }
+    },
+    {
+      "file": "sf-play-vario.bin",
+      "requested": "Create the Play vario special function.",
+      "accepted": [],
+      "bytes": 467,
+      "sha256": "3009f03dfce4b199e8d45a87e7fb3c3562b6434f0fe850319ca077c3d65b0d65",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "expectedSettings": {
+        "functions.0.key": "play_vario",
+        "functions.0.range.min": -10,
+        "functions.0.range.max": 10
+      },
+      "compareWith": "special-function.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          292,
+          298
+        ],
+        "afterPayloadSpan": [
+          292,
+          307
+        ]
+      }
+    },
+    {
+      "file": "calc-distance.bin",
+      "requested": "Create a Distance calculated telemetry sensor.",
+      "accepted": [],
+      "bytes": 482,
+      "sha256": "4404724dd6f32bb5d7211c23c0dbc96a87dfe161b57381f3662c3b3bc8ba9a2a",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "expectedSettings": {
+        "telemetry.sensors.0.key.function": "distance"
+      },
+      "compareWith": "calculated-consumption.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          356,
+          384
+        ],
+        "afterPayloadSpan": [
+          356,
+          382
+        ]
+      }
+    },
+    {
+      "file": "calc-trip.bin",
+      "requested": "Create a Trip calculated telemetry sensor.",
+      "accepted": [],
+      "bytes": 477,
+      "sha256": "d79fefebb9fd9ef74b8b39c7f1008b3186749fb0bd3fbf634b3d04bfa9fcefff",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "expectedSettings": {
+        "telemetry.sensors.0.key.function": "trip"
+      },
+      "compareWith": "calculated-consumption.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          356,
+          376
+        ],
+        "afterPayloadSpan": [
+          356,
+          369
+        ]
+      }
+    },
+    {
+      "file": "calc-multi-lipo.bin",
+      "requested": "Create a Multi LiPo calculated telemetry sensor.",
+      "accepted": [],
+      "bytes": 484,
+      "sha256": "d7fa7337143db94f5afa7cfcf2eeec78791e973d4a6a7a47df71743b6f8b8e09",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "expectedSettings": {
+        "telemetry.sensors.0.key.function": "multi_lipo",
+        "telemetry.sensors.0.sourcesCount": 2
+      },
+      "compareWith": "calculated-consumption.bin",
+      "changes": {
+        "ranges": [
+          {
+            "start": 14,
+            "end": 16
+          },
+          {
+            "start": 356,
+            "end": 357
+          },
+          {
+            "start": 363,
+            "end": 373
+          },
+          {
+            "start": 374,
+            "end": 378
+          },
+          {
+            "start": 381,
+            "end": 384
+          },
+          {
+            "start": 386,
+            "end": 387
+          }
+        ]
+      }
+    },
+    {
+      "file": "calc-percent.bin",
+      "requested": "Create a Percent calculated telemetry sensor.",
+      "accepted": [],
+      "bytes": 480,
+      "sha256": "4320da57ae81ead01499b8bd79df27a661c1191da92556a0fc171a47575cb1c7",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "expectedSettings": {
+        "telemetry.sensors.0.key.function": "percent",
+        "telemetry.sensors.0.invert": false
+      },
+      "compareWith": "calculated-consumption.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          356,
+          376
+        ],
+        "afterPayloadSpan": [
+          356,
+          372
+        ]
+      }
+    },
+    {
+      "file": "calc-power.bin",
+      "requested": "Create a Power calculated telemetry sensor.",
+      "accepted": [],
+      "bytes": 478,
+      "sha256": "5c63944da03a10c587f8a3d62e571b500ba92cd92241d4e4013e904feed1390b",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "expectedSettings": {
+        "telemetry.sensors.0.key.function": "power"
+      },
+      "compareWith": "calculated-consumption.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          356,
+          386
+        ],
+        "afterPayloadSpan": [
+          356,
+          380
+        ]
+      }
+    },
+    {
+      "file": "mix-action-differential.bin",
+      "requested": "Append a Differential action to a Free mix.",
+      "accepted": [],
+      "bytes": 494,
+      "sha256": "ca74c602a42f1b0b806e2a3fdcdd9bdd3dd97d77998c4d65ca4856ce14b921e9",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "expectedSettings": {
+        "mixes.0.actions.1.key": "differential"
+      },
+      "compareWith": "free-mix.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          311,
+          322
+        ],
+        "afterPayloadSpan": [
+          311,
+          328
+        ]
+      }
+    },
+    {
+      "file": "mix-action-offset.bin",
+      "requested": "Append an Offset action to a Free mix.",
+      "accepted": [],
+      "bytes": 495,
+      "sha256": "90a762318de796be09116328ee047de8ad74433207740be96bbb5b4198938f67",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "expectedSettings": {
+        "mixes.0.actions.1.key": "offset"
+      },
+      "compareWith": "free-mix.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          311,
+          322
+        ],
+        "afterPayloadSpan": [
+          311,
+          329
+        ]
+      }
+    },
+    {
+      "file": "mix-action-slow.bin",
+      "requested": "Append a Slow action to a Free mix.",
+      "accepted": [],
+      "bytes": 495,
+      "sha256": "e6fb6db574ea721d7d94f0e047485eacd4f81013cc70c0e732413ebb8026b7ba",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "expectedSettings": {
+        "mixes.0.actions.1.key": "slow"
+      },
+      "compareWith": "free-mix.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          311,
+          322
+        ],
+        "afterPayloadSpan": [
+          311,
+          329
+        ]
+      }
+    },
+    {
+      "file": "mix-action-trim.bin",
+      "requested": "Append a Trim action to a Free mix.",
+      "accepted": [],
+      "bytes": 497,
+      "sha256": "dd58b9f0d3e2311d7f4950605d062c4eb92af01ad99baec88f2927cc0e8d080c",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "expectedSettings": {
+        "mixes.0.actions.1.key": "trim",
+        "mixes.0.actions.1.trim.category": "trim"
+      },
+      "compareWith": "free-mix.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          311,
+          320
+        ],
+        "afterPayloadSpan": [
+          311,
+          329
+        ]
+      }
+    },
+    {
+      "file": "screen-3x2.bin",
+      "requested": "Add a second screen with a 3x2 layout and six empty widget slots.",
+      "accepted": [],
+      "bytes": 508,
+      "sha256": "43750532583d1f0fcef625211634d628e2bd483a9e0d8d559a12ac8793d5a68c",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "expectedSettings": {
+        "screens.1.key": "3x2",
+        "screens.1.widgets.length": 6
+      },
+      "compareWith": "screen.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          419,
+          428
+        ],
+        "afterPayloadSpan": [
+          419,
+          444
+        ]
+      }
+    },
+    {
+      "file": "screen-3x3.bin",
+      "requested": "Add a second screen with a 3x3 layout and nine empty widget slots.",
+      "accepted": [],
+      "bytes": 532,
+      "sha256": "04c57ca856c5b51513aac7222d0e277183a70a3e15c09f45f3cf5e9852bddaf0",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "expectedSettings": {
+        "screens.1.key": "3x3",
+        "screens.1.widgets.length": 9
+      },
+      "compareWith": "screen.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 10
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          419,
+          428
+        ],
+        "afterPayloadSpan": [
+          419,
+          468
+        ]
+      }
     }
   ]
 }
