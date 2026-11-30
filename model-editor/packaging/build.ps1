@@ -62,7 +62,7 @@ try {
         foreach ($program in 'ethos-model-desktop.exe', 'ethos-model.exe') {
             Add-PackageFile (Join-Path $metadata.target_directory "release/$program") $program
         }
-        foreach ($doc in 'README.md', 'FORMAT.md') {
+        foreach ($doc in 'README.md', 'FORMAT.md', 'SCHEMA_CATALOG.md') {
             Add-PackageFile (Join-Path $project $doc) $doc
         }
         Add-PackageFile (Join-Path $project '../LICENSE') 'LICENSE.txt'
@@ -81,7 +81,7 @@ try {
             Add-PackageFile $file ("fixtures/" + $fixture.file)
         }
         foreach ($module in 'generate.cjs', 'verify-replay.cjs', 'cases.cjs', 'categories.cjs',
-                 'curves.cjs', 'logic.cjs', 'radio.cjs', 'trim-trainer.cjs', 'variables.cjs') {
+                 'curves.cjs', 'logic.cjs', 'radio.cjs', 'structures.cjs', 'trim-trainer.cjs', 'variables.cjs') {
             Add-PackageFile (Join-Path $corpus $module) "fixtures/$module"
         }
         foreach ($example in 'throttle-before.bin', 'throttle-after.bin', 'sensor-variants.bin') {

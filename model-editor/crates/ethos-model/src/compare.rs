@@ -191,7 +191,11 @@ impl<'a> FieldIndex<'a> {
         for (slot, fields) in slots {
             // Compare every decoded telemetry variant. The S.Port editing index is a subset.
             if let (Some(tag), Some(label)) = (fields.get("variant"), fields.get("name")) {
-                if let (Value::Integer(variant), Value::Text(name)) = (&tag.typed, &label.typed) {
+                if let (
+                    Value::Integer(variant) | Value::Enum { raw: variant, .. },
+                    Value::Text(name),
+                ) = (&tag.typed, &label.typed)
+                {
                     let end = fields
                         .values()
                         .map(|f| f.range.end)

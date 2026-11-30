@@ -115,13 +115,17 @@ fn external_band_layout_uses_the_firmware_band_indices() {
     ] {
         let m = Model::parse(&fixture(name)).unwrap();
         let fields = m.fields();
+        let on_off = |raw: i64| Value::Enum {
+            raw,
+            label: Some(if raw == 1 { "On" } else { "Off" }.into()),
+        };
         assert_eq!(
             field(&fields, "rf.modules[1].bands[0].enabled").typed,
-            Value::Integer(active0)
+            on_off(active0)
         );
         assert_eq!(
             field(&fields, "rf.modules[1].bands[2].enabled").typed,
-            Value::Integer(active2)
+            on_off(active2)
         );
         assert_eq!(
             field(&fields, "rf.modules[1].bands[0].power").typed,

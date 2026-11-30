@@ -179,6 +179,12 @@ impl Field {
         let label = format!("{} bytes", range.len());
         Self::new(section, path, range, Value::Opaque, label, false)
     }
+    pub fn is_opaque(&self) -> bool {
+        matches!(self.typed, Value::Opaque)
+    }
+    pub fn is_unresolved_enum(&self) -> bool {
+        matches!(self.typed, Value::Enum { label: None, .. })
+    }
     pub(crate) fn number(
         section: &str,
         path: impl Into<String>,

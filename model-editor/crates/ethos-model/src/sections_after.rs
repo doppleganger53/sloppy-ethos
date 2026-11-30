@@ -420,8 +420,18 @@ fn screens(c: &mut Cursor<'_>, fields: &mut Vec<Field>) -> Result<()> {
         let label = match raw {
             0 => Some("1+3 with trims"),
             1 => Some("2x2"),
+            2 => Some("3x2"),
             3 => Some("3x3"),
+            4 => Some("2+1"),
+            5 => Some("1+2+2"),
+            6 => Some("3+1+1"),
+            7 => Some("Full screen"),
+            8 => Some("1x2"),
+            9 => Some("2x1"),
             10 => Some("Full screen, borderless"),
+            11 => Some("3x1"),
+            12 => Some("2x1 with trims"),
+            13 => Some("2x2 with trims"),
             14 => Some("2x3 with trims"),
             _ => None,
         };

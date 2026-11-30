@@ -3,7 +3,7 @@ use super::legacy::Cursor;
 use super::prefix::{byte, enumeration, expected, fixed, source};
 use super::{EditFormat, Error, Field, Result, Value};
 
-fn module_name(kind: u8) -> Option<&'static str> {
+pub(crate) fn module_name(kind: u8) -> Option<&'static str> {
     Some(match kind {
         2 => "XJT Lite",
         5 => "R9M Lite",
@@ -149,7 +149,7 @@ pub(crate) fn decode(c: &mut Cursor<'_>, fields: &mut Vec<Field>) -> Result<()> 
         for band in bands {
             let band_path = format!("{root}.bands[{band}]");
             if bands.len() > 1 {
-                byte(c, fields, "RF", &format!("{band_path}.enabled"))?;
+                super::prefix::on_off(c, fields, "RF", &format!("{band_path}.enabled"), false)?;
             }
             byte(c, fields, "RF", &format!("{band_path}.antenna"))?;
             byte(c, fields, "RF", &format!("{band_path}.power"))?;
@@ -163,8 +163,12 @@ pub(crate) fn decode(c: &mut Cursor<'_>, fields: &mut Vec<Field>) -> Result<()> 
             .iter()
             .find(|f| f.path == format!("rf.module_types[{slot}]"))
             .expect("RF header is decoded before its modules");
+        let expected_type = if enabled == 0 { 255 } else { i64::from(kind) };
         let consistent = enabled <= 1
-            && header.typed == Value::Integer(if enabled == 0 { 255 } else { i64::from(kind) });
+            && matches!(
+                header.typed,
+                Value::Integer(v) | Value::Enum { raw: v, .. } if v == expected_type
+            );
         let toggle = enumeration(
             "RF",
             format!("{root}.enabled"),

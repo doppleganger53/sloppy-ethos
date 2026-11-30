@@ -306,7 +306,7 @@ end`),
   };
 }
 
-module.exports = { cases: [...cases, ...structureCases, ...extraCases, extraServo, outputLimits,
+module.exports = { cases: [...cases, ...structureCases, ...require('./structures.cjs').structureCases, ...extraCases, extraServo, outputLimits,
   xactMatrix("xact-matrix", 0, "default"), xactMatrix("xact-matrix-remap", 1, "xact-matrix"),
   ...require('./curves.cjs').curveCases(tool), ...require('./logic.cjs').logicCases,
   mixedTelemetry('mixed-telemetry-before', false), mixedTelemetry('mixed-telemetry-after', true),

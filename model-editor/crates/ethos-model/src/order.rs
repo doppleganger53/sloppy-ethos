@@ -132,7 +132,7 @@ impl Model {
         for f in &self.fields {
             if f.path.starts_with("channels[")
                 && f.path.ends_with(".default")
-                && f.typed == Value::Integer(0)
+                && matches!(f.typed, Value::Integer(0) | Value::Enum { raw: 0, .. })
             {
                 return Some(format!(
                     "{}: custom output references are not fully mapped",

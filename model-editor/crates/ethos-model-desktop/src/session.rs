@@ -230,7 +230,16 @@ impl Session {
                             f.path.clone(),
                             f.value.clone(),
                             format!("{}..{}", f.range.start, f.range.end),
-                            if f.editable { "Editable" } else { "Read only" }.into(),
+                            if f.editable {
+                                "Editable"
+                            } else if f.is_opaque() {
+                                "Opaque"
+                            } else if f.is_unresolved_enum() {
+                                "Unresolved enum"
+                            } else {
+                                "Read only"
+                            }
+                            .into(),
                         ],
                         Some(Target::Field(f.path.clone())),
                         &format!("{} {}", f.section, section_label(&f.section)),
@@ -274,8 +283,12 @@ impl Session {
                         })
                         .unwrap_or_else(|| {
                             match self.field(&format!("{path}.variant")).map(|f| &f.typed) {
-                                Some(Value::Integer(1)) => "Calculated".into(),
-                                Some(Value::Integer(2)) => "DIY".into(),
+                                Some(Value::Integer(1) | Value::Enum { raw: 1, .. }) => {
+                                    "Calculated".into()
+                                }
+                                Some(Value::Integer(2) | Value::Enum { raw: 2, .. }) => {
+                                    "DIY".into()
+                                }
                                 _ => String::new(),
                             }
                         });
@@ -617,8 +630,11 @@ impl Session {
         if let Value::Enum { raw, label } = &field.typed {
             parts.push(format!(
                 "Stored enum {raw} ({})",
-                label.as_deref().unwrap_or("unknown")
+                label.as_deref().unwrap_or("unresolved")
             ));
+        }
+        if field.is_opaque() {
+            parts.push("Opaque region (unverified bytes; use Inspect bytes)".to_owned());
         }
         if field.defaulted {
             parts.push("Firmware default".to_owned());
@@ -1406,5 +1422,31 @@ mod tests {
             assert!(session.stage(slot, physical, application).is_err());
             assert!(!session.has_edits());
         }
+    }
+
+    #[test]
+    fn settings_rows_and_help_identify_opaque_and_unresolved_enums() {
+        let mut session = Session::default();
+        session.open(&fixture("default.bin"), None).unwrap();
+        let rows = session.rows(&View::Settings(None), "");
+        let access_of = |path: &str| {
+            rows.iter()
+                .find(|r| r.cells[0] == path)
+                .unwrap_or_else(|| panic!("missing row {path}"))
+                .cells[3]
+                .clone()
+        };
+        assert_eq!(access_of("model.airframe_options"), "Opaque");
+        assert_eq!(access_of("rf.modules[0].failsafe_mode"), "Unresolved enum");
+        assert_eq!(access_of("model.type"), "Read only");
+
+        let opaque_help = Session::field_help(session.field("model.airframe_options").unwrap());
+        assert!(opaque_help.contains("Opaque region"), "{opaque_help}");
+        let unresolved_help =
+            Session::field_help(session.field("rf.modules[0].failsafe_mode").unwrap());
+        assert!(
+            unresolved_help.contains("Stored enum 0 (unresolved)"),
+            "{unresolved_help}"
+        );
     }
 }

@@ -129,7 +129,20 @@ pub(super) fn decode(
         f.push(Field::opaque("Model", "model.bitmap", p..c.pos));
     }
     for i in 0..2 {
-        byte(c, f, "RF", &format!("rf.module_types[{i}]"))?;
+        let p = c.pos;
+        let kind = c.byte()?;
+        let name = if kind == 255 {
+            Some("Off")
+        } else {
+            super::radio::module_name(kind)
+        };
+        f.push(enumeration(
+            "RF",
+            format!("rf.module_types[{i}]"),
+            p..c.pos,
+            kind.into(),
+            name,
+        ));
     }
     for i in 0..2 {
         byte(c, f, "RF", &format!("rf.model_ids[{i}]"))?;
@@ -206,7 +219,7 @@ pub(crate) fn on_off(
     section: &str,
     path: &str,
     editable: bool,
-) -> Result<()> {
+) -> Result<u8> {
     let start = c.pos;
     let n = c.byte()?;
     let f0 = enumeration(
@@ -225,7 +238,7 @@ pub(crate) fn on_off(
     } else {
         f0
     });
-    Ok(())
+    Ok(n)
 }
 pub(crate) fn percent_source(
     c: &mut Cursor<'_>,
@@ -281,11 +294,12 @@ fn channels(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
                 super::channel_edit::default_fields(f, &path, p);
             }
             0 => {
-                f.push(Field::number(
+                f.push(enumeration(
                     "Outputs",
                     format!("{path}.default"),
                     p..c.pos,
                     0,
+                    Some("Custom"),
                 ));
                 on_off(c, f, "Outputs", &format!("{path}.invert"), true)?;
                 for name in ["offset_1", "offset_2"] {
@@ -365,7 +379,20 @@ fn free_mix(c: &mut Cursor<'_>, f: &mut Fields, path: &str) -> Result<()> {
         byte(c, f, "Mixes", &format!("{path}.channels[{j}].index"))?;
     }
     source(c, f, "Mixes", &format!("{path}.input"))?;
-    byte(c, f, "Mixes", &format!("{path}.operation"))?;
+    let p = c.pos;
+    let op = c.byte()?;
+    f.push(enumeration(
+        "Mixes",
+        format!("{path}.operation"),
+        p..c.pos,
+        op.into(),
+        match op {
+            0 => Some("Add"),
+            1 => Some("Multiply"),
+            2 => Some("Replace"),
+            _ => None,
+        },
+    ));
     byte(c, f, "Mixes", &format!("{path}.inverted_outputs"))?;
     let n = count(c, f, "Mixes", &format!("{path}.actions"), 120)?;
     for j in 0..n {
@@ -380,6 +407,10 @@ fn free_mix(c: &mut Cursor<'_>, f: &mut Fields, path: &str) -> Result<()> {
             match variant {
                 0 => Some("Curve"),
                 1 => Some("Weight"),
+                2 => Some("Differential"),
+                3 => Some("Offset"),
+                4 => Some("Slow"),
+                5 => Some("Trim"),
                 _ => None,
             },
         ));
@@ -415,7 +446,20 @@ fn free_mix(c: &mut Cursor<'_>, f: &mut Fields, path: &str) -> Result<()> {
                     source(c, f, "Mixes", &format!("{action}.rates[{k}].value"))?;
                 }
             }
-            5 => {}
+            2 => {
+                source(c, f, "Mixes", &format!("{action}.differential"))?;
+            }
+            3 => {
+                source(c, f, "Mixes", &format!("{action}.offset_active"))?;
+                source(c, f, "Mixes", &format!("{action}.offset_inactive"))?;
+            }
+            4 => {
+                source(c, f, "Mixes", &format!("{action}.slow_up"))?;
+                source(c, f, "Mixes", &format!("{action}.slow_down"))?;
+            }
+            5 => {
+                source(c, f, "Mixes", &format!("{action}.trim"))?;
+            }
             _ => return Err(c.unsupported("free mix action")),
         }
     }
@@ -567,59 +611,158 @@ fn functions(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
             k.into(),
             match k {
                 0 => Some("Reset"),
-                3 => Some("Play track or value"),
+                1 => Some("Screenshot"),
+                2 => Some("Set failsafe"),
+                3 => Some("Play audio"),
+                5 => Some("Play haptic"),
+                6 => Some("Write logs"),
+                7 => Some("Play text"),
+                8 => Some("Go to screen"),
+                9 => Some("Lock touchscreen"),
+                10 => Some("Load model"),
+                11 => Some("Play vario"),
                 _ => None,
             },
         ));
         expected(c, 1)?;
-        byte(c, f, "Special functions", &format!("{path}.enabled"))?;
+        on_off(c, f, "Special functions", &format!("{path}.enabled"), false)?;
         source(
             c,
             f,
             "Special functions",
             &format!("{path}.active_condition"),
         )?;
-        if k == 0 {
-            source(c, f, "Special functions", &format!("{path}.target"))?;
-            c.record(path, p);
-            continue;
-        }
-        if k != 3 {
-            return Err(c.unsupported("special function variant"));
-        }
-        source(
-            c,
-            f,
-            "Special functions",
-            &format!("{path}.reset_condition"),
-        )?;
-        byte(c, f, "Special functions", &format!("{path}.mode"))?;
-        let n = c.count(64)?;
-        for j in 0..n {
-            match c.byte()? {
-                0 => {
-                    label(
-                        c,
-                        f,
-                        "Special functions",
-                        &format!("{path}.elements[{j}].audio"),
-                        false,
-                    )?;
-                    c.byte()?;
-                }
-                1 => {
-                    source(
-                        c,
-                        f,
-                        "Special functions",
-                        &format!("{path}.elements[{j}].source"),
-                    )?;
-                    c.bytes(2)?;
-                }
-                _ => return Err(c.unsupported("function element")),
+        match k {
+            0 => {
+                source(c, f, "Special functions", &format!("{path}.target"))?;
             }
+            1 | 9 => {}
+            2 => {
+                let at = c.pos;
+                let m = c.byte()?;
+                f.push(enumeration(
+                    "Special functions",
+                    format!("{path}.module"),
+                    at..c.pos,
+                    m.into(),
+                    match m {
+                        0 => Some("Internal"),
+                        1 => Some("External"),
+                        _ => None,
+                    },
+                ));
+            }
+            3 => {
+                source(
+                    c,
+                    f,
+                    "Special functions",
+                    &format!("{path}.reset_condition"),
+                )?;
+                byte(c, f, "Special functions", &format!("{path}.mode"))?;
+                let n = c.count(64)?;
+                for j in 0..n {
+                    match c.byte()? {
+                        0 => {
+                            label(
+                                c,
+                                f,
+                                "Special functions",
+                                &format!("{path}.elements[{j}].audio"),
+                                false,
+                            )?;
+                            c.byte()?;
+                        }
+                        1 => {
+                            source(
+                                c,
+                                f,
+                                "Special functions",
+                                &format!("{path}.elements[{j}].source"),
+                            )?;
+                            c.bytes(2)?;
+                        }
+                        _ => return Err(c.unsupported("function element")),
+                    }
+                }
+                fixed(c, f, "Special functions", &format!("{path}.timing"), 8)?;
+            }
+            5 => {
+                byte(c, f, "Special functions", &format!("{path}.pattern"))?;
+                byte(c, f, "Special functions", &format!("{path}.strength"))?;
+                byte(c, f, "Special functions", &format!("{path}.select"))?;
+                fixed(c, f, "Special functions", &format!("{path}.timing"), 8)?;
+            }
+            6 => {
+                on_off(
+                    c,
+                    f,
+                    "Special functions",
+                    &format!("{path}.write_sticks_and_pots"),
+                    false,
+                )?;
+                on_off(
+                    c,
+                    f,
+                    "Special functions",
+                    &format!("{path}.write_switches"),
+                    false,
+                )?;
+                on_off(
+                    c,
+                    f,
+                    "Special functions",
+                    &format!("{path}.write_logic_switches"),
+                    false,
+                )?;
+                on_off(
+                    c,
+                    f,
+                    "Special functions",
+                    &format!("{path}.write_channels"),
+                    false,
+                )?;
+                byte(c, f, "Special functions", &format!("{path}.write_interval"))?;
+            }
+            7 => {
+                label(c, f, "Special functions", &format!("{path}.text"), false)?;
+                fixed(c, f, "Special functions", &format!("{path}.timing"), 8)?;
+            }
+            8 => {
+                byte(c, f, "Special functions", &format!("{path}.screen"))?;
+            }
+            10 => {
+                label(c, f, "Special functions", &format!("{path}.path"), false)?;
+                on_off(
+                    c,
+                    f,
+                    "Special functions",
+                    &format!("{path}.confirmation"),
+                    false,
+                )?;
+            }
+            11 => {
+                source(c, f, "Special functions", &format!("{path}.source"))?;
+                for leaf in ["range_min", "range_max", "center_min", "center_max"] {
+                    let at = c.pos;
+                    let v = c.word()? as i16;
+                    f.push(Field::number(
+                        "Special functions",
+                        format!("{path}.{leaf}"),
+                        at..c.pos,
+                        v,
+                    ));
+                }
+                on_off(
+                    c,
+                    f,
+                    "Special functions",
+                    &format!("{path}.center_silent"),
+                    false,
+                )?;
+            }
+            _ => return Err(c.unsupported(&format!("special function key {k}"))),
         }
-        fixed(c, f, "Special functions", &format!("{path}.timing"), 8)?;
         c.record(path, p);
     }
     Ok(())
@@ -666,9 +809,29 @@ fn timers(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
             );
         }
         byte(c, f, "Timers", &format!("{path}.flags"))?;
-        let persist = byte(c, f, "Timers", &format!("{path}.persistent"))?;
+        let p = c.pos;
+        let persist = c.byte()?;
+        f.push(enumeration(
+            "Timers",
+            format!("{path}.persistent"),
+            p..c.pos,
+            persist.into(),
+            match persist {
+                0 => Some("Off"),
+                1 => Some("On"),
+                2 => Some("Manual reset"),
+                _ => None,
+            },
+        ));
         if persist != 0 {
-            fixed(c, f, "Timers", &format!("{path}.stored_value"), 4)?;
+            let p = c.pos;
+            let val = c.dword()? as i32;
+            f.push(Field::number(
+                "Timers",
+                format!("{path}.stored_value"),
+                p..c.pos,
+                val,
+            ));
         }
         source(c, f, "Timers", &format!("{path}.start_condition"))?;
         source(c, f, "Timers", &format!("{path}.reset_condition"))?;
@@ -686,7 +849,7 @@ fn timers(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
             )
             .writable(EditFormat::TimerActions),
         );
-        let custom = byte(c, f, "Timers", &format!("{path}.custom_stop"))?;
+        let custom = on_off(c, f, "Timers", &format!("{path}.custom_stop"), false)?;
         if custom != 0 {
             source(c, f, "Timers", &format!("{path}.stop_condition"))?;
         }

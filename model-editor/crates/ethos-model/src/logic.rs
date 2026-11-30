@@ -125,11 +125,17 @@ pub(crate) fn switches(c: &mut Cursor<'_>, f: &mut Vec<Field>) -> Result<()> {
             2 => "Equal",
             3 => "Greater",
             4 => "Less",
+            5 => "|a|>x",
+            6 => "|a|<x",
+            7 => "Delta",
+            8 => "|Delta|",
             9 => "Range",
             10 => "AND",
             11 => "OR",
             12 => "XOR",
             13 => "Timer",
+            14 => "Sticky",
+            15 => "Edge",
             _ => return Err(c.unsupported(&format!("logic switch key {key}"))),
         };
         let kind = prefix::enumeration(
@@ -165,7 +171,21 @@ pub(crate) fn switches(c: &mut Cursor<'_>, f: &mut Vec<Field>) -> Result<()> {
                 field
             });
         }
-        prefix::fixed(c, f, SWITCHES, &format!("{root}.other_timing"), 4)?;
+        for name in ["min_duration", "max_duration"] {
+            let p = c.pos;
+            let n = c.word()?;
+            f.push(Field::new(
+                SWITCHES,
+                format!("{root}.{name}"),
+                p..c.pos,
+                Value::FixedPoint {
+                    raw: n.into(),
+                    scale: 10,
+                },
+                format!("{} s", f64::from(n) / 10.),
+                false,
+            ));
+        }
         let table_start = c.pos;
         let n = prefix::count(
             c,
@@ -260,7 +280,23 @@ pub(crate) fn switches(c: &mut Cursor<'_>, f: &mut Vec<Field>) -> Result<()> {
         prefix::source(c, f, SWITCHES, &format!("{root}.active_condition"))?;
         prefix::label(c, f, SWITCHES, &format!("{root}.name"), true)?;
         prefix::on_off(c, f, SWITCHES, &format!("{root}.negative"), true)?;
-        prefix::fixed(c, f, SWITCHES, &format!("{root}.additional_flags"), 2)?;
+        if matches!(key, 7 | 8) {
+            let p = c.pos;
+            let n = c.byte()?;
+            f.push(Field::new(
+                SWITCHES,
+                format!("{root}.check_interval"),
+                p..c.pos,
+                Value::FixedPoint {
+                    raw: n.into(),
+                    scale: 10,
+                },
+                format!("{} s", f64::from(n) / 10.),
+                false,
+            ));
+        }
+        prefix::on_off(c, f, SWITCHES, &format!("{root}.confirm_on"), false)?;
+        prefix::on_off(c, f, SWITCHES, &format!("{root}.confirm_off"), false)?;
         prefix::label(c, f, SWITCHES, &format!("{root}.comment"), false)?;
         c.record(root, at);
     }
