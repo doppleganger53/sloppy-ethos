@@ -134,12 +134,15 @@ class InspectorWindow:
                     repr(parts), timeout)
 
     def focus(self, name):
-        if self.api.GetFocusedElement().CurrentName == name:
-            return
-        node = wait(lambda: self.find(name, focusable=True), f"focusable {name!r}")
-        assert node.CurrentIsEnabled, f"Disabled {name!r}"
-        node.SetFocus()
-        wait(lambda: self.api.GetFocusedElement().CurrentName == name, f"keyboard focus on {name!r}")
+        def focus_current_control():
+            if self.api.GetFocusedElement().CurrentName == name:
+                return True
+            node = self.find(name, focusable=True)
+            if node and node.CurrentIsEnabled:
+                # Changing selection can rebuild AccessKit nodes before the next frame.
+                node.SetFocus()
+            return False
+        wait(focus_current_control, f"keyboard focus on {name!r}")
 
     def keys(self, sequence):
         hwnd = win32gui.GetForegroundWindow()
@@ -197,6 +200,7 @@ def launch(exe, scratch, env, paths=()):
 def repair_workflow(gui, package, before, after, scratch, runtime, evidence):
     originals = (before.read_bytes(), after.read_bytes())
     gui.shown("Open the current model, then choose its earlier backup to see what changed.")
+    assert not gui.find("Telemetry IDs"), "The obsolete standalone IDs page is still present"
     assert not gui.find("Compare earlier backup…").CurrentIsEnabled
     gui.shortcut_dialog("^o", OPEN, after)
     gui.shown(after.name)
@@ -266,9 +270,10 @@ def repair_workflow(gui, package, before, after, scratch, runtime, evidence):
 def dependency_workflow(gui, package):
     gui.shortcut_dialog("^o", OPEN, package / "fixtures/layout-references.bin")
     gui.shown("layout-references.bin")
-    gui.press("Telemetry IDs")
+    gui.press("Manage sensors")
     sensor = gui.containing("Sensor: Repeated [1]", "Application ID:")
-    gui.press(sensor)
+    gui.press("Inspect Repeated [1]")
+    gui.shown("0 selected")
     gui.focus(sensor)
     gui.keys("+{F10}")
     gui.press("Referenced by")
@@ -294,12 +299,14 @@ def moved_sensor_workflow(gui, package, earlier, scratch):
     gui.shown(current.name)
     gui.shortcut_dialog("^b", COMPARE, earlier)
     gui.press(gui.containing("Field: Throttle amps [slot 0].application_id", "Earlier backup: 6802", "Current model: 6803"))
-    gui.press("Show in Telemetry IDs")
+    gui.press("Show in Manage sensors")
     target = gui.containing("Sensor: Throttle amps [1]", "Application ID: 6803")
     wait(lambda: gui.api.GetFocusedElement().CurrentName == target, "matched current slot 1 has focus")
+    gui.shown("0 selected")
+    gui.keys("{SPACE}")
+    gui.shown("1 selected")
     gui.set_text("Application ID (hex)", "6802")
-    gui.press("Stage change")
-    gui.containing("Staged edits: 1")
+    gui.press("Stage IDs")
     gui.press("Preview edits")
     gui.shown("Field: Throttle amps / Application ID, Current: 6803, Proposed: 6802, Slot: 1")
     gui.press("Save copy…")
@@ -324,7 +331,7 @@ def ambiguous_workflow(gui, package, scratch):
     gui.press(gui.containing("Field: Twin", "Change: Ambiguous"))
     gui.containing("Several sensors match")
     assert not gui.find("Stage change")
-    assert not gui.find("Show in Telemetry IDs")
+    assert not gui.find("Show in Manage sensors")
     gui.shortcut_dialog("^b", COMPARE, current)
     gui.shown("No decoded differences.")
     invalid = scratch / "unsupported.bin"

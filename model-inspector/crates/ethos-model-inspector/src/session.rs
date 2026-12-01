@@ -1,3 +1,4 @@
+use crate::sensor_table::SensorOrder;
 use ethos_model::{
     compare, Change, Dependencies, DiffKind, Difference, Edit, Field, Model, SensorCopy,
     SensorDraft, Value,
@@ -87,7 +88,7 @@ impl OpenModel {
 pub enum View {
     Settings(Option<String>),
     Differences(Option<String>),
-    Telemetry,
+    ManageSensors,
     Bytes(String),
     Staged,
 }
@@ -101,7 +102,7 @@ impl View {
                 section_label(section)
             }
             Self::Bytes(path) => path,
-            Self::Telemetry => "Telemetry IDs",
+            Self::ManageSensors => "Manage sensors",
             Self::Staged => "Staged changes",
         }
     }
@@ -111,7 +112,7 @@ impl View {
             Self::Settings(_) => ["Field", "Stored value", "File bytes", "Access"],
             Self::Differences(_) => ["Field", "Backup", "Current", "Change"],
             Self::Bytes(_) => ["File offset", "Hex bytes", "ASCII", ""],
-            Self::Telemetry => ["Sensor", "Physical ID", "Application ID", "Route / sub-ID"],
+            Self::ManageSensors => ["Sensor", "Physical ID", "Application ID", "Route / sub-ID"],
             Self::Staged => ["Field", "Current", "Proposed", "Slot"],
         }
     }
@@ -125,6 +126,14 @@ pub enum Target {
 }
 
 impl Target {
+    pub fn slot_order(&self) -> (u8, usize) {
+        match self {
+            Self::Sensor(slot) => (0, *slot),
+            Self::Draft(id) => (1, *id),
+            Self::Field(_) => (2, 0),
+        }
+    }
+
     pub fn sensor_slot(&self) -> Option<usize> {
         match self {
             Self::Sensor(slot) => Some(*slot),
@@ -139,6 +148,7 @@ pub struct Row {
     pub target: Option<Target>,
     pub searchable: String,
     pub section: Option<String>,
+    pub sensor_order: Option<Box<SensorOrder>>,
 }
 
 impl Row {
@@ -149,7 +159,20 @@ impl Row {
             target,
             searchable,
             section: None,
+            sensor_order: None,
         }
+    }
+
+    fn sensor(
+        cells: [String; 4],
+        target: Target,
+        name: &str,
+        route: Option<(u8, u8, u8, u8)>,
+    ) -> Self {
+        let order = SensorOrder::new(name, route, &cells);
+        let mut row = Self::new(cells, Some(target), "");
+        row.sensor_order = Some(Box::new(order));
+        row
     }
 }
 
@@ -297,23 +320,25 @@ impl Session {
                     row
                 })
                 .collect(),
-            View::Telemetry => {
+            View::ManageSensors => {
                 let mut rows = Vec::new();
+                let sport: BTreeMap<_, _> = current
+                    .model
+                    .sensors()
+                    .iter()
+                    .map(|s| (s.slot, s))
+                    .collect();
                 for (slot, path) in current.model.telemetry_paths().iter().enumerate() {
-                    let name = self
-                        .field_value(&format!("{path}.name"))
-                        .unwrap_or_default();
-                    let ids = self.ids(slot);
-                    let route = current
-                        .model
-                        .sensors()
-                        .iter()
-                        .find(|sensor| sensor.slot == slot)
-                        .map(|sensor| {
-                            format!(
-                                "module {}, band {}, route {:02X}, sub {}",
-                                sensor.module, sensor.band, sensor.routing, sensor.sub_id
-                            )
+                    let sensor = sport.get(&slot);
+                    let name = sensor.map(|s| s.name.clone()).unwrap_or_else(|| {
+                        self.field_value(&format!("{path}.name"))
+                            .unwrap_or_default()
+                    });
+                    let ids = sensor.map(|s| self.effective_ids(s));
+                    let route_key = sensor.map(|s| (s.module, s.band, s.routing, s.sub_id));
+                    let route = route_key
+                        .map(|(module, band, routing, sub)| {
+                            format!("module {module}, band {band}, route {routing:02X}, sub {sub}")
                         })
                         .unwrap_or_else(|| {
                             match self.field(&format!("{path}.variant")).map(|f| &f.typed) {
@@ -326,7 +351,7 @@ impl Session {
                                 _ => String::new(),
                             }
                         });
-                    rows.push(Row::new(
+                    rows.push(Row::sensor(
                         [
                             format!(
                                 "{name} [{slot}]{}",
@@ -340,25 +365,40 @@ impl Session {
                             ids.map(|(_, a)| format!("{a:04X}")).unwrap_or_default(),
                             route,
                         ],
-                        Some(Target::Sensor(slot)),
-                        "",
+                        Target::Sensor(slot),
+                        &name,
+                        route_key,
                     ));
                 }
                 rows.extend(self.drafts.iter().map(|(&id, draft)| {
-                    let [name, _, _, _, _, physical, application] = &draft.values;
-                    Row::new(
-                        [
-                            if name.is_empty() {
-                                "New sensor".into()
-                            } else {
-                                name.clone()
-                            },
-                            physical.clone(),
-                            application.clone(),
-                            "Incomplete • Edit sensor…".into(),
-                        ],
-                        Some(Target::Draft(id)),
-                        "",
+                    let [name, module, band, routing, sub, physical, application] = &draft.values;
+                    let name = if name.is_empty() {
+                        "New sensor"
+                    } else {
+                        name.as_str()
+                    };
+                    let route_key = match (
+                        module.trim().parse(),
+                        band.trim().parse(),
+                        routing.trim().parse(),
+                        sub.trim().parse(),
+                    ) {
+                        (Ok(m), Ok(b), Ok(r), Ok(s)) => Some((m, b, r, s)),
+                        _ => None,
+                    };
+                    let route = route_key.map_or_else(
+                        || "Incomplete draft".into(),
+                        |(m, b, r, s)| {
+                            format!(
+                                "module {m}, band {b}, route {r:02X}, sub {s} · Incomplete draft"
+                            )
+                        },
+                    );
+                    Row::sensor(
+                        [name.into(), physical.clone(), application.clone(), route],
+                        Target::Draft(id),
+                        name,
+                        route_key,
                     )
                 }));
                 rows
@@ -497,7 +537,7 @@ impl Session {
             }
         };
         let search = search.trim().to_lowercase();
-        let search = if *view == View::Telemetry {
+        let search = if *view == View::ManageSensors {
             search.strip_prefix("0x").unwrap_or(&search)
         } else {
             &search
@@ -532,13 +572,17 @@ impl Session {
             .sensors()
             .iter()
             .find(|s| s.slot == slot)?;
-        let edit = self.pending.get(&slot);
-        Some((
+        Some(self.effective_ids(sensor))
+    }
+
+    fn effective_ids(&self, sensor: &ethos_model::Sensor) -> (u8, u16) {
+        let edit = self.pending.get(&sensor.slot);
+        (
             edit.and_then(|e| e.physical_id)
                 .unwrap_or(sensor.physical_id),
             edit.and_then(|e| e.application_id)
                 .unwrap_or(sensor.application_id),
-        ))
+        )
     }
 
     pub fn id_permissions(&self, slot: usize) -> (bool, bool) {
@@ -612,7 +656,7 @@ impl Session {
             .sensors()
             .iter()
             .find(|s| s.slot == slot)
-            .ok_or("Select a sensor in Telemetry IDs.")?;
+            .ok_or("Select a sensor in Manage sensors.")?;
         let (can_physical, can_application) = self.id_permissions(slot);
         let physical_id = if can_physical {
             parse_hex(physical, 2, "Physical ID")?
@@ -678,7 +722,7 @@ impl Session {
         }
         match sensor_id_path(&field.path) {
             Some((_, _)) if field.editable => {
-                parts.push("Edit Physical/Application ID in Telemetry IDs".to_owned());
+                parts.push("Edit Physical/Application ID in Manage sensors".to_owned());
             }
             Some((_, false)) => {
                 parts.push(
@@ -1322,7 +1366,7 @@ mod tests {
         assert_eq!(preview.indirect, ["screens[0].widgets[1]"]);
         assert!(preview.blockers.is_empty());
         assert!(session.delete_sensors(&selection, false, false).is_err());
-        assert_eq!(session.rows(&View::Telemetry, "").len(), 4);
+        assert_eq!(session.rows(&View::ManageSensors, "").len(), 4);
         session.delete_sensors(&selection, true, false).unwrap();
         let dir = std::env::temp_dir().join(format!("ethos-session-delete-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();

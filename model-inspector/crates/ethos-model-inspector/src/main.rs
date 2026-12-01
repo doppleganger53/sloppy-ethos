@@ -9,6 +9,8 @@ mod desktop_tools;
 #[cfg(windows)]
 mod sensor_management;
 #[cfg(windows)]
+mod sensor_table;
+#[cfg(windows)]
 mod session;
 
 #[cfg(windows)]

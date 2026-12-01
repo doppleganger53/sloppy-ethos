@@ -1,10 +1,13 @@
 use crate::desktop_tools::Tools;
 use crate::sensor_management::{labeled_input, SensorManagement, Update};
+use crate::sensor_table::SensorQuery;
 use crate::session::{section_label, Row, Session, Target, View};
 use eframe::egui::{self, Key, Modifiers, Ui};
 use std::path::{Path, PathBuf};
 
 const PAGE_SIZE: usize = 32;
+const SENSOR_WIDTHS: [f32; 4] = [0.36, 0.15, 0.18, 0.31];
+const SENSOR_TABLE_WIDTH: f32 = 740.0;
 
 pub fn run(paths: Vec<PathBuf>, advanced: bool) -> Result<(), String> {
     let options = eframe::NativeOptions {
@@ -28,7 +31,8 @@ struct Desktop {
     session: Session,
     tools: Tools,
     management: SensorManagement,
-    managing: bool,
+    sensor_query: SensorQuery,
+    focused_sensor: Option<Target>,
     preview_warnings: Result<Vec<String>, String>,
     discard_review: bool,
     view: View,
@@ -50,11 +54,12 @@ impl Desktop {
             session: Session::default(),
             tools: Tools::default(),
             management: SensorManagement::default(),
-            managing: advanced,
+            sensor_query: SensorQuery::default(),
+            focused_sensor: None,
             preview_warnings: Ok(Vec::new()),
             discard_review: false,
             view: if advanced {
-                View::Telemetry
+                View::ManageSensors
             } else {
                 View::Settings(None)
             },
@@ -97,8 +102,10 @@ impl Desktop {
         self.session.open(current, earlier)?;
         self.tools = Tools::default();
         self.management = SensorManagement::default();
-        if self.managing {
-            self.manage();
+        self.sensor_query = SensorQuery::default();
+        self.focused_sensor = None;
+        if self.view == View::ManageSensors {
+            self.navigate(View::ManageSensors);
         } else if earlier.is_some() {
             self.navigate(View::Differences(None));
         } else {
@@ -108,21 +115,22 @@ impl Desktop {
     }
 
     fn navigate(&mut self, view: View) {
-        self.managing = false;
         self.view = view;
+        if self.view == View::ManageSensors {
+            self.management.sync_ids(&self.session);
+        }
         self.filter.clear();
         self.inform("");
         self.refresh();
     }
 
-    fn manage(&mut self) {
-        self.navigate(View::Telemetry);
-        self.managing = true;
-        self.management.sync_ids(&self.session);
-    }
-
     fn refresh(&mut self) {
-        self.rows = self.session.rows(&self.view, &self.filter);
+        let search = if self.view == View::ManageSensors {
+            ""
+        } else {
+            &self.filter
+        };
+        self.rows = self.session.rows(&self.view, search);
         if self.view == View::Staged && self.session.has_edits() {
             self.preview_warnings = self.session.export_warnings();
         } else {
@@ -130,13 +138,25 @@ impl Desktop {
         }
         self.page = 0;
         self.selected = None;
+        if self.view == View::ManageSensors {
+            self.sensor_query.apply(&mut self.rows);
+            self.selected = self.focused_sensor.as_ref().and_then(|target| {
+                self.rows
+                    .iter()
+                    .position(|row| row.target.as_ref() == Some(target))
+            });
+        }
         self.focus_editor = false;
         self.focus_row = false;
     }
 
     fn select(&mut self, index: usize, edit: bool) {
         self.selected = Some(index);
-        self.page = index / PAGE_SIZE;
+        if self.view == View::ManageSensors {
+            self.focused_sensor = self.rows[index].target.clone();
+        } else {
+            self.page = index / PAGE_SIZE;
+        }
         self.focus_editor = edit;
         self.focus_row = !edit;
         self.inform("");
@@ -232,9 +252,9 @@ impl Desktop {
                     self.session.backup.is_some(),
                 ),
                 (
-                    View::Telemetry,
-                    "Telemetry IDs",
-                    self.view == View::Telemetry && !self.managing,
+                    View::ManageSensors,
+                    "Manage sensors",
+                    self.view == View::ManageSensors,
                     has_current,
                 ),
                 (
@@ -250,15 +270,6 @@ impl Desktop {
                 {
                     self.navigate(view);
                 }
-            }
-            if ui
-                .add_enabled(
-                    has_current,
-                    egui::Button::selectable(self.managing, "Manage sensors"),
-                )
-                .clicked()
-            {
-                self.manage();
             }
         });
     }
@@ -339,13 +350,8 @@ impl Desktop {
     }
 
     fn actions(&mut self, ui: &mut Ui, frame: &eframe::Frame) {
-        if self.managing {
-            let start = (self.page * PAGE_SIZE).min(self.rows.len());
-            let end = (start + PAGE_SIZE).min(self.rows.len());
-            if let Some(update) =
-                self.management
-                    .show(ui, &mut self.session, &self.rows, &self.rows[start..end])
-            {
+        if self.view == View::ManageSensors {
+            if let Some(update) = self.management.show(ui, &mut self.session, &self.rows) {
                 match update {
                     Ok(Update::Notice(message)) => self.inform(message),
                     Ok(Update::RestoreRow) => {
@@ -367,10 +373,18 @@ impl Desktop {
                     Err(error) => self.report(Err(error)),
                 }
             }
-            let focused = self
-                .selected
-                .and_then(|i| self.rows.get(i))
-                .and_then(|r| r.target.as_ref());
+            let row = self.selected.and_then(|i| self.rows.get(i));
+            let focused = row.and_then(|r| r.target.as_ref());
+            if let (Some(row), Some(target)) = (row, focused) {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(format!("Focused sensor: {}", row.cells[0]));
+                    if !self.management.checked.contains(target)
+                        && ui.button("Check focused sensor").clicked()
+                    {
+                        self.management.toggle(target, &self.session);
+                    }
+                });
+            }
             self.tools.show(ui, frame, &self.session, focused);
             return;
         }
@@ -386,15 +400,8 @@ impl Desktop {
                         "Earlier backup: {}   Current model: {}",
                         cells[1], cells[2]
                     ));
-                    if ui.button("Show in Telemetry IDs").clicked() {
-                        self.navigate(View::Telemetry);
-                        if let Some(index) = self
-                            .rows
-                            .iter()
-                            .position(|r| r.target == Some(Target::Sensor(slot)))
-                        {
-                            self.select(index, false);
-                        }
+                    if ui.button("Show in Manage sensors").clicked() {
+                        self.show_current_sensor(slot);
                         ui.ctx().request_repaint();
                         return;
                     }
@@ -422,11 +429,6 @@ impl Desktop {
                             let result =
                                 self.session.stage(*slot, &self.physical, &self.application);
                             if result.is_ok() {
-                                if self.view == View::Telemetry {
-                                    self.rows = self.session.rows(&self.view, &self.filter);
-                                    self.selected = self.rows.iter().position(|r| r.target.as_ref() == target.as_ref());
-                                    self.page = self.selected.unwrap_or(0) / PAGE_SIZE;
-                                }
                                 self.inform(if self.session.has_edits() {
                                     format!("Staged edits: {}. Choose Preview edits to review the copy.", self.session.staged_count())
                                 } else {
@@ -531,7 +533,7 @@ impl Desktop {
                 .iter()
                 .any(|t| !self.rows.iter().any(|r| r.target.as_ref() == Some(t)))
         {
-            self.filter.clear();
+            self.sensor_query.clear_filters();
             self.refresh();
         }
         let wanted = if reveal {
@@ -547,6 +549,89 @@ impl Desktop {
         }
     }
 
+    fn show_current_sensor(&mut self, slot: usize) {
+        self.focused_sensor = Some(Target::Sensor(slot));
+        self.navigate(View::ManageSensors);
+        if self.selected.is_none() && self.sensor_query.has_filters() {
+            self.sensor_query.clear_filters();
+            self.refresh();
+            self.inform("Cleared column filters to show the matched current sensor.");
+        }
+        self.focus_row = self.selected.is_some();
+    }
+
+    fn sensor_header(&mut self, ui: &mut Ui, focus_filter: bool) {
+        let labels = View::ManageSensors.columns();
+        let mut sort = None;
+        let mut changed = false;
+        let mut column = |ui: &mut Ui, index: usize| {
+            let label = labels[index];
+            let active = self.sensor_query.sort.filter(|(col, _)| *col == index);
+            let (direction, description) = match active {
+                Some((_, true)) => (" (asc)", "Sorted ascending. Activate to sort descending."),
+                Some((_, false)) => (
+                    " (desc)",
+                    "Sorted descending. Activate to restore sensor slot order.",
+                ),
+                None => ("", "Activate to sort ascending."),
+            };
+            let button = ui
+                .add(
+                    egui::Button::selectable(active.is_some(), format!("{label}{direction}"))
+                        .wrap(),
+                )
+                .accessible_name(format!("Sort by {label}"))
+                .on_hover_text(description);
+            ui.ctx()
+                .accesskit_node_builder(button.id, |node| node.set_description(description));
+            if button.clicked() {
+                sort = Some(index);
+            }
+            let edit = ui
+                .add(
+                    egui::TextEdit::singleline(&mut self.sensor_query.filters[index])
+                        .hint_text("Filter")
+                        .desired_width(ui.available_width()),
+                )
+                .accessible_name(format!("Filter {label}"));
+            if index == 0 && focus_filter {
+                edit.request_focus();
+            }
+            changed |= edit.changed();
+        };
+        if ui.available_width() >= SENSOR_TABLE_WIDTH {
+            columns(ui, SENSOR_WIDTHS, column);
+        } else {
+            for first in [0, 2] {
+                ui.columns(2, |pair| {
+                    column(&mut pair[0], first);
+                    column(&mut pair[1], first + 1);
+                });
+            }
+        }
+        if let Some(index) = sort {
+            self.sensor_query.toggle_sort(index);
+            changed = true;
+        }
+        if changed {
+            self.refresh();
+        }
+        ui.horizontal_wrapped(|ui| {
+            let n = self.rows.len();
+            ui.label(format!("{n} {}", if n == 1 { "row" } else { "rows" }));
+            if ui
+                .add_enabled(
+                    self.sensor_query.has_filters(),
+                    egui::Button::new("Clear filters"),
+                )
+                .clicked()
+            {
+                self.sensor_query.clear_filters();
+                self.refresh();
+            }
+        });
+    }
+
     fn controls(
         &mut self,
         ui: &mut Ui,
@@ -560,15 +645,13 @@ impl Desktop {
         self.navigation(ui);
         ui.separator();
         if self.session.current.is_some() {
-            ui.heading(if self.managing {
-                "Manage sensors"
-            } else {
-                self.view.title()
-            });
-            self.filters(ui, focus_filter);
+            ui.heading(self.view.title());
+            if self.view != View::ManageSensors {
+                self.filters(ui, focus_filter);
+            }
             self.actions(ui, frame);
         } else {
-            ui.label(if self.managing {
+            ui.label(if self.view == View::ManageSensors {
                 "Open a current model to manage its telemetry sensors."
             } else {
                 "Open the current model, then choose its earlier backup to see what changed."
@@ -595,39 +678,47 @@ impl Desktop {
 
     fn results(&mut self, ui: &mut Ui) {
         let count = self.rows.len();
+        let sensors = self.view == View::ManageSensors;
         if count == 0 {
-            ui.label(if !self.filter.is_empty() { "No rows match this filter." } else { match self.view {
+            ui.label(if sensors && self.sensor_query.has_filters() { "No sensors match these filters." } else if !self.filter.is_empty() { "No rows match this filter." } else { match self.view {
                 View::Differences(_) => "No decoded differences.",
                 View::Staged => "No staged edits. Select a telemetry sensor or a changed telemetry ID to stage a repair.",
+                View::ManageSensors => "No sensors in this model.",
                 _ => "No rows in this view.",
             }});
             return;
         }
-        let start = self.page * PAGE_SIZE;
-        let end = (start + PAGE_SIZE).min(count);
+        let start = if sensors { 0 } else { self.page * PAGE_SIZE };
+        let end = if sensors {
+            count
+        } else {
+            (start + PAGE_SIZE).min(count)
+        };
         let mut new_page = self.page;
-        ui.horizontal_wrapped(|ui| {
-            if count > PAGE_SIZE {
-                ui.label(format!("{}–{end} of {count} rows", start + 1));
-                if ui
-                    .add_enabled(start > 0, egui::Button::new("Previous"))
-                    .clicked()
-                {
-                    new_page -= 1;
+        if !sensors {
+            ui.horizontal_wrapped(|ui| {
+                if count > PAGE_SIZE {
+                    ui.label(format!("{}–{end} of {count} rows", start + 1));
+                    if ui
+                        .add_enabled(start > 0, egui::Button::new("Previous"))
+                        .clicked()
+                    {
+                        new_page -= 1;
+                    }
+                    if ui
+                        .add_enabled(end < count, egui::Button::new("Next"))
+                        .clicked()
+                    {
+                        new_page += 1;
+                    }
+                } else {
+                    ui.label(format!(
+                        "{count} {}",
+                        if count == 1 { "row" } else { "rows" }
+                    ));
                 }
-                if ui
-                    .add_enabled(end < count, egui::Button::new("Next"))
-                    .clicked()
-                {
-                    new_page += 1;
-                }
-            } else {
-                ui.label(format!(
-                    "{count} {}",
-                    if count == 1 { "row" } else { "rows" }
-                ));
-            }
-        });
+            });
+        }
         if new_page != self.page {
             self.page = new_page;
             self.selected = None;
@@ -639,14 +730,15 @@ impl Desktop {
         } else {
             self.view.columns()
         };
-        let wide = ui.available_width() >= 740.0;
-        let widths = if self.view == View::Telemetry {
-            [0.36, 0.15, 0.18, 0.31]
+        let wide = ui.available_width() >= SENSOR_TABLE_WIDTH;
+        let widths = if sensors {
+            SENSOR_WIDTHS
         } else {
             [0.43, 0.21, 0.21, 0.15]
         };
         let mut selection = None;
         let mut toggle = None;
+        let mut focused = None;
         let mut dependency = None;
         self.focus_row |= self.tools.take_row_focus();
         let modal = ui.memory(|m| m.top_modal_layer().is_some());
@@ -662,7 +754,7 @@ impl Desktop {
                         section_label(section)
                     });
                 }
-                if wide {
+                if wide && !sensors {
                     columns(ui, widths, |ui, col| {
                         ui.strong(headings[col]);
                     });
@@ -679,18 +771,39 @@ impl Desktop {
                     .join(", ")
             };
             let mut field_button = |ui: &mut Ui| {
-                let response = ui
-                    .scope_builder(
-                        egui::UiBuilder::new()
-                            .scope_id(egui::Id::unique(("inspector_result", index))),
-                        |ui| {
-                            if self.managing {
-                                let mut checked = row
-                                    .target
-                                    .as_ref()
-                                    .is_some_and(|t| self.management.checked.contains(t));
-                                ui.checkbox(&mut checked, &row.cells[0])
-                            } else {
+                let id = match (sensors, &row.target) {
+                    (true, Some(Target::Sensor(slot))) => {
+                        egui::Id::unique(("inspector_sensor", *slot))
+                    }
+                    (true, Some(Target::Draft(id))) => egui::Id::unique(("inspector_draft", *id)),
+                    _ => egui::Id::unique(("inspector_result", index)),
+                };
+                let (response, inspect) = ui
+                    .scope_builder(egui::UiBuilder::new().scope_id(id), |ui| {
+                        if sensors {
+                            let mut checked = row
+                                .target
+                                .as_ref()
+                                .is_some_and(|t| self.management.checked.contains(t));
+                            ui.horizontal_top(|ui| {
+                                let check = ui
+                                    .checkbox(&mut checked, "")
+                                    .accessible_name(accessible_name())
+                                    .on_hover_text("Include this sensor in the checked group");
+                                let inspect = ui
+                                    .add(
+                                        egui::Button::selectable(
+                                            self.selected == Some(index),
+                                            &row.cells[0],
+                                        )
+                                        .wrap(),
+                                    )
+                                    .accessible_name(format!("Inspect {}", row.cells[0]));
+                                (check, Some(inspect))
+                            })
+                            .inner
+                        } else {
+                            (
                                 ui.add(
                                     egui::Button::selectable(
                                         self.selected == Some(index),
@@ -698,21 +811,29 @@ impl Desktop {
                                     )
                                     .wrap(),
                                 )
-                            }
-                        },
-                    )
-                    .inner
-                    .accessible_name(accessible_name());
+                                .accessible_name(accessible_name()),
+                                None,
+                            )
+                        }
+                    })
+                    .inner;
                 if response.clicked() {
-                    if self.managing {
+                    if sensors {
                         toggle = row.target.clone();
                     }
-                    selection = Some((index, !self.managing));
+                    selection = Some((index, !sensors));
+                }
+                if inspect.as_ref().is_some_and(|r| r.clicked()) {
+                    selection = Some((index, false));
                 }
                 if restore_focus && self.selected == Some(index) {
                     response.request_focus();
                     response.scroll_to_me(None);
                 }
+                let response = inspect
+                    .as_ref()
+                    .filter(|r| r.has_focus())
+                    .unwrap_or(&response);
                 if !modal && response.has_focus() {
                     ui.memory_mut(|m| {
                         m.set_focus_lock_filter(
@@ -728,6 +849,10 @@ impl Desktop {
                             selection = Some((index.saturating_sub(1), false));
                         } else if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
                             selection = Some(((index + 1).min(count - 1), false));
+                        } else if sensors && i.consume_key(Modifiers::NONE, Key::Home) {
+                            selection = Some((0, false));
+                        } else if sensors && i.consume_key(Modifiers::NONE, Key::End) {
+                            selection = Some((count - 1, false));
                         } else if i.consume_key(Modifiers::SHIFT, Key::F10)
                             || i.consume_key(Modifiers::NONE, Key::Menu)
                         {
@@ -739,6 +864,9 @@ impl Desktop {
                     });
                 }
                 if response.gained_focus() {
+                    if sensors {
+                        focused = Some(index);
+                    }
                     response.scroll_to_me(None);
                 }
             };
@@ -777,6 +905,10 @@ impl Desktop {
                 self.tools.open_dependencies(&self.session, &target);
             }
             ui.ctx().request_repaint();
+        } else if let Some(index) = focused {
+            // Tabbing to a sensor inspects it. Only the checkbox changes group membership.
+            self.selected = Some(index);
+            self.focused_sensor = self.rows[index].target.clone();
         } else if modal && self.focus_row {
             // Modal focus blocks background widgets for the rest of its closing frame.
             ui.ctx().request_repaint();
@@ -828,15 +960,22 @@ impl eframe::App for Desktop {
         egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(ui.style()).inner_margin(12))
             .show(ui, |ui| {
-                if self.managing && self.session.current.is_some() {
+                if self.view == View::ManageSensors && self.session.current.is_some() {
                     let height = ui.available_height();
+                    let reserve = if ui.available_width() >= SENSOR_TABLE_WIDTH {
+                        135.0
+                    } else {
+                        185.0
+                    };
                     egui::ScrollArea::vertical()
                         .id_salt("management_commands")
-                        .max_height(height * 0.72)
+                        .max_height((height - reserve).max(60.0).min(height * 0.66))
                         .auto_shrink([false, true])
                         .show(ui, |ui| {
                             self.controls(ui, frame, open, compare, focus_filter)
                         });
+                    ui.separator();
+                    self.sensor_header(ui, focus_filter);
                     ui.separator();
                     egui::ScrollArea::vertical()
                         .id_salt("management_rows")
@@ -872,12 +1011,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn manage_sensors_keeps_checked_slots_across_filters_pages_and_preview() {
+    fn manage_sensors_keeps_checked_and_focused_slots_across_sort_filter_and_preview() {
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
         let mut app = Desktop::new(&[], true);
-        assert!(app.managing);
+        assert_eq!(app.view, View::ManageSensors);
         app.open(&fixtures.join("xact-matrix.bin"), None).unwrap();
-        assert!(app.managing);
+        assert_eq!(app.view, View::ManageSensors);
         let first = Target::Sensor(0);
         let last = Target::Sensor(app.rows.len() - 1);
         app.management.toggle(&last, &app.session);
@@ -885,22 +1024,63 @@ mod tests {
         let checked = vec![first.clone(), last];
         assert_eq!(app.management.checked, checked);
 
-        app.page = 2;
-        app.filter = "sensor not in this model".into();
+        let end = app.rows.len() - 1;
+        app.select(end, false);
+        assert_eq!(app.page, 0);
+        app.sensor_query.toggle_sort(2);
+        app.sensor_query.toggle_sort(2);
+        app.refresh();
+        assert_eq!(
+            app.rows[app.selected.unwrap()].target,
+            Some(Target::Sensor(end))
+        );
+        app.sensor_query.filters[0] = "sensor not in this model".into();
         app.refresh();
         assert!(app.rows.is_empty());
+        assert!(app.selected.is_none());
         assert_eq!(app.management.checked, checked);
+        app.sensor_query.clear_filters();
+        app.refresh();
+        assert_eq!(
+            app.rows[app.selected.unwrap()].target,
+            Some(Target::Sensor(end))
+        );
         app.session.stage(0, "04", "6800").unwrap();
         app.navigate(View::Staged);
-        assert!(!app.managing && app.session.has_edit(&first));
-        app.manage();
+        assert!(app.session.has_edit(&first));
+        app.navigate(View::ManageSensors);
         assert_eq!(app.management.checked, checked);
         assert!(app.session.unsaved);
 
         // Opening another current model clears identities from the previous model.
         app.open(&fixtures.join("layout-references.bin"), None)
             .unwrap();
-        assert!(app.managing && app.management.checked.is_empty());
+        assert_eq!(app.view, View::ManageSensors);
+        assert!(app.management.checked.is_empty());
+    }
+
+    #[test]
+    fn comparison_jump_reveals_its_current_slot_without_selecting_it_for_group_edits() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+        let mut app = Desktop::new(
+            &[
+                fixtures.join("throttle-before.bin"),
+                fixtures.join("throttle-after.bin"),
+            ],
+            false,
+        );
+        app.management.toggle(&Target::Sensor(0), &app.session);
+        app.sensor_query.toggle_sort(0);
+        app.sensor_query.filters[0] = "no matching sensor".into();
+        app.show_current_sensor(3);
+        assert_eq!(app.view, View::ManageSensors);
+        assert_eq!(
+            app.rows[app.selected.unwrap()].target,
+            Some(Target::Sensor(3))
+        );
+        assert_eq!(app.management.checked, vec![Target::Sensor(0)]);
+        assert_eq!(app.sensor_query.sort, Some((0, true)));
+        assert!(!app.sensor_query.has_filters() && app.focus_row);
     }
 
     #[test]
@@ -911,11 +1091,11 @@ mod tests {
         let mut app = Desktop::new(&[backup.clone(), current.clone()], true);
         app.session.copy_sensors(&[Target::Sensor(0)]).unwrap();
         let copies = app.session.paste_sensors(None).unwrap();
-        app.filter = "no matches".into();
+        app.sensor_query.filters[1] = "no matches".into();
         app.refresh();
         app.management.checked = copies.clone();
         app.refresh_management(true);
-        assert!(app.filter.is_empty());
+        assert!(!app.sensor_query.has_filters());
         assert_eq!(
             app.rows[app.selected.unwrap()].target.as_ref(),
             Some(&copies[0])

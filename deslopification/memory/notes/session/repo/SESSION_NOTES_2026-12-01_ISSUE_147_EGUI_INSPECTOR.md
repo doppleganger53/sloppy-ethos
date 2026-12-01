@@ -10,6 +10,8 @@ The Windows ZIP uses egui for both comparison and sensor management. The first i
 
 ## Why
 
+The pilot consolidated telemetry ID inspection and editing in **Manage sensors**. The full list scrolls in one view. Column sorting and filters change the presentation while checked targets retain their sensor or draft identities.
+
 The pilot selected egui after the [framework evaluation](../../../../../model-inspector/docs/usability-146/README.md) and requested the same interface for advanced tools. Keeping the same model and selection context avoids saving an intermediate copy just to manage sensors.
 
 ## Validation and follow-up

@@ -10,7 +10,7 @@ To try it with synthetic data, open `examples/throttle-after.bin` as the current
 
 1. Choose **Open current model…** (Ctrl+O), then **Compare earlier backup…** (Ctrl+B). You can also launch the inspector with one current file or with two paths in **backup, current** order.
 2. In **Differences**, read the **Earlier backup** and **Current model** values. Use Ctrl+F to filter by field name or value. In the throttle example, filtering for `6803` finds the four changed Application IDs. **Model settings** lets you browse the decoded current model and inspect a field's bytes.
-3. Select a changed ID with a unique sensor match to repair it directly. **Show in Telemetry IDs** takes you to its slot in the current model. Enter the intended hexadecimal ID and choose **Stage change**.
+3. Select a changed ID with a unique sensor match to see its slot in the current model. Enter the intended hexadecimal ID and choose **Stage change**, or open the matched sensor in **Manage sensors**.
 4. Choose **Preview edits**, read the **Current** and **Proposed** values, then choose **Save copy…** and enter a new filename. The inspector verifies the saved copy. Choose **Validate in ETHOS…** for an optional firmware read-back.
 
 Settings and differences follow the [FrSky Model Setup menu order](https://ethos-doc.frsky-rc.com/model-setup/overview/). File metadata and opaque regions appear after the radio's settings. All non-telemetry-ID rows display `Read only` (or `Opaque` / `Unresolved enum`) in **Model settings** for side-by-side inspection, byte views, and dependency analysis.
@@ -23,9 +23,11 @@ Use Tab to reach a result and the up and down arrows to move between rows. For a
 
 Choose **Manage sensors** to work on the open model. Its checkboxes, clipboard and edits stay in the same window as **Differences** and **Preview edits**. To start in this view directly, launch `ethos-model-inspector.exe --advanced` with a current file or the usual backup/current pair.
 
+The whole sensor list opens in radio slot order. Click a column heading once to sort ascending, again for descending, and a third time to restore slot order. Type under **Sensor**, **Physical ID**, **Application ID** or **Route / sub-ID** to filter that column. Filters work together. For example, entering `03` under Physical ID and `6802` under Application ID shows the sensors matching both. Sorting and filtering keep checked sensors selected, including any hidden by a filter.
+
 | To do this | Use these controls |
 | --- | --- |
-| Change a servo group's IDs | Check the S.Port sensors. **Select filtered** checks all matching rows, including other pages. The selection count shows how many checked sensors are hidden. Enter the IDs once and choose **Stage IDs**. **Undo selected IDs** removes pending ID changes from the checked sensors. |
+| Change a servo group's IDs | Check the S.Port sensors or choose **Select filtered** to check every match in the list. Review the selection count, enter the IDs once and choose **Stage IDs**. **Undo selected IDs** removes pending ID changes from the checked sensors. |
 | Create or finish a sensor | Choose **Add sensor…**, enter its name and S.Port fields, then **Stage sensor**. You can stage an incomplete draft and finish it later with **Edit draft…**. **Preview edits** identifies the fields needed for export. |
 | Duplicate sensors | Check a sensor or a group with matching IDs, choose **Copy selected**, then **Paste sensors**. For a group, enter the new Physical and Application IDs together. Each copy retains its settings and Sub-ID. |
 | Remove sensors | Check the sensors and choose **Delete selected…**. The review lists the affected objects. **Cascade delete** includes direct and indirect dependents. Review any dependency warnings before choosing **Stage deletion**. |
@@ -33,7 +35,7 @@ Choose **Manage sensors** to work on the open model. Its checkboxes, clipboard a
 
 For an addition to `fixtures/layout-references.bin`, try module `0`, band `1`, routing `0`, sub-ID `0`, Physical ID `05` and Application ID `6803`. The Inspector uses firmware-captured defaults for supported S.Port IDs. It can also copy and delete decoded calculated or DIY sensors.
 
-To see a dependency before deleting anything, select a sensor in **Telemetry IDs**, choose **Dependencies** and follow **Referenced by**. In `layout-references.bin`, sensor 1 is used by timer 0, which has a Value widget. Cascading the deletion empties that widget's slot and preserves the other widgets' timer references. **Allow dependency warnings** is available when the preview reports unresolved risks. Unknown references can break.
+To see a dependency before deleting anything, select a sensor in **Manage sensors**, choose **Dependencies** and follow **Referenced by**. In `layout-references.bin`, sensor 1 is used by timer 0, which has a Value widget. Cascading the deletion empties that widget's slot and preserves the other widgets' timer references. **Allow dependency warnings** is available when the preview reports unresolved risks. Unknown references can break.
 
 After saving, reopen the copy to review its sensors and references. If edits leave duplicate S.Port keys, the Inspector shows the affected slots and asks for confirmation before export.
 

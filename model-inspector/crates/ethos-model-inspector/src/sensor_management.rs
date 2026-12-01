@@ -4,7 +4,7 @@ use eframe::egui::{self, Key, Ui};
 use ethos_model::{SensorDraft, SENSOR_FIELDS};
 use std::ops::RangeInclusive;
 
-/// Changes that also affect the surrounding table, page or status line.
+/// Changes that also affect the sensor table or status line.
 pub enum Update {
     Notice(String),
     Changed { message: String, reveal: bool },
@@ -63,11 +63,7 @@ impl SensorManagement {
 
     pub fn sync_ids(&mut self, session: &Session) {
         // Match the radio's slot order even if rows were checked in another order.
-        self.checked.sort_by_key(|t| match t {
-            Target::Sensor(slot) => (0, *slot),
-            Target::Draft(id) => (1, *id),
-            Target::Field(_) => (2, 0),
-        });
+        self.checked.sort_by_key(Target::slot_order);
         let sensor_count = session
             .current
             .as_ref()
@@ -172,25 +168,19 @@ impl SensorManagement {
         update
     }
 
-    /// Controls operate on checked identities across every page and filter.
+    /// Controls operate on checked identities, including rows hidden by filters.
     pub fn show(
         &mut self,
         ui: &mut Ui,
         session: &mut Session,
         rows: &[Row],
-        page: &[Row],
     ) -> Option<Result<Update, String>> {
         let visible = |r: &&Row| r.target.as_ref().is_some_and(|t| self.checked.contains(t));
         let filtered = rows.iter().filter(visible).count();
-        let on_page = page.iter().filter(visible).count();
         let hidden = self.checked.len() - filtered;
-        let other_pages = filtered - on_page;
         let mut summary = format!("{} selected", self.checked.len());
         if hidden != 0 {
             summary += &format!(" · {hidden} hidden by filter");
-        }
-        if other_pages != 0 {
-            summary += &format!(" · {other_pages} on other pages");
         }
         ui.horizontal_wrapped(|ui| {
             ui.strong(summary);
@@ -412,4 +402,48 @@ pub(crate) fn labeled_input(
         egui::TextEdit::singleline(value).desired_width(width),
     )
     .labelled_by(label.id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sensor_table::SensorQuery;
+    use crate::session::View;
+    use std::path::Path;
+
+    #[test]
+    fn select_filtered_operates_on_every_matching_identity_across_sort_changes() {
+        let mut session = Session::default();
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/xact-matrix.bin");
+        session.open(&file, None).unwrap();
+        let mut manager = SensorManagement::default();
+        let mut query = SensorQuery::default();
+        let mut rows = session.rows(&View::ManageSensors, "");
+        query.toggle_sort(3);
+        query.apply(&mut rows);
+        manager.add_filtered(&rows, &session);
+        assert_eq!(
+            manager.checked,
+            (0..96).map(Target::Sensor).collect::<Vec<_>>()
+        );
+
+        manager.checked.clear();
+        query.filters[2] = "6800".into();
+        query.apply(&mut rows);
+        manager.add_filtered(&rows, &session);
+        assert_eq!(
+            manager.checked,
+            (0..6).map(Target::Sensor).collect::<Vec<_>>()
+        );
+        query.filters[2] = "680F".into();
+        query.toggle_sort(0);
+        let mut rows = session.rows(&View::ManageSensors, "");
+        query.apply(&mut rows);
+        assert!(rows
+            .iter()
+            .all(|row| !manager.checked.contains(row.target.as_ref().unwrap())));
+        session.stage_group(&manager.checked, "04", "6804").unwrap();
+        assert_eq!(session.ids(5), Some((4, 0x6804)));
+        assert_eq!(session.ids(95), Some((3, 0x680F)));
+    }
 }

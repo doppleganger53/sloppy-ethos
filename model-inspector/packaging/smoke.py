@@ -146,14 +146,14 @@ def multirotor_and_restricted(gui, cli, package, scratch, env):
     open_current(gui, source)
     read_only_field(gui, "model.name")
     assert "Stored value: Multirotor," in read_only_field(gui, "model.type")
-    gui.press("Telemetry IDs")
+    gui.press("Manage sensors")
     gui.shown("4 rows")
     for slot in range(4):
         row = sensor(gui, slot)
         assert "Physical ID: 03, Application ID: 6803" in row
-        gui.press(row)
+        choose_sensors(gui, slot)
         gui.set_text("Application ID (hex)", "6802")
-        gui.press("Stage change")
+        gui.press("Stage IDs")
         if slot in (0, 3):
             gui.press("Preview edits")
             gui.shown("1 row" if slot == 0 else "4 rows")
@@ -165,19 +165,19 @@ def multirotor_and_restricted(gui, cli, package, scratch, env):
                                check=True, env=env, stdout=subprocess.DEVNULL)
                 assert output.read_bytes() == expected.read_bytes()
                 assert [s["application_id"] for s in inspect(cli, output, env)["sensors"]] == [0x6802] + [0x6803] * 3
-                gui.press("Telemetry IDs")
+                gui.press("Manage sensors")
             else:
                 assert output.read_bytes() == (package / "fixtures/category-multi-after.bin").read_bytes()
 
     source = package / "examples/sensor-variants.bin"
     open_current(gui, source)
-    gui.press("Telemetry IDs")
-    gui.press(sensor(gui, 0))
+    gui.press("Manage sensors")
+    choose_sensors(gui, 0)
     assert edit(gui, "Physical ID (hex)").CurrentIsEnabled
     locked = edit(gui, "Application ID (hex)")
     assert not locked.CurrentIsEnabled and value(gui, locked) == "F108"
     gui.set_text("Physical ID (hex)", "04")
-    gui.press("Stage change")
+    gui.press("Stage IDs")
     gui.press("Preview edits")
     gui.shown("1 row")
     gui.containing("/ Physical ID,", "Current: 03, Proposed: 04, Slot: 0")
@@ -342,17 +342,128 @@ def sensor_management(gui, cli, package, scratch, env, runtime, evidence):
     print("Drafts, duplicate warning decisions, cascade deletion and retained references passed.", flush=True)
 
 
+
+def displayed_slots(gui):
+    pattern = re.compile(r"^Sensor: .*?\[(\d+)\](?: • staged)?, Physical ID:")
+    return [int(match[1]) for name in gui.names() if name and (match := pattern.search(name))]
+
+
+def expect_slots(gui, expected):
+    wait(lambda: displayed_slots(gui) == expected, f"{len(expected)} ordered sensor rows starting {expected[:8]}")
+
+
+def focus_slot(gui, slot):
+    label = re.compile(rf"^Sensor: .*?\[{slot}\](?: • staged)?, Physical ID:")
+    return wait(lambda: label.search(gui.api.GetFocusedElement().CurrentName or ""), f"keyboard focus on slot {slot}")
+
+
+def walk_all_sensors(gui, slots):
+    # UIA exposes every row. Also traverse them with real keys and check that
+    # the window scrolls the last focused checkbox into view.
+    expect_slots(gui, slots)
+    assert not gui.find("Previous") and not gui.find("Next")
+    gui.focus(sensor(gui, slots[0]))
+    gui.keys("{END}")
+    focus_slot(gui, slots[-1])
+    gui.keys("{HOME}")
+    focus_slot(gui, slots[0])
+    for slot in slots[1:]:
+        gui.keys("{DOWN}")
+        focus_slot(gui, slot)
+
+    def last_in_window():
+        bounds = gui.api.GetFocusedElement().CurrentBoundingRectangle
+        left, top = win32gui.ClientToScreen(gui.hwnd, (0, 0))
+        _, _, width, height = win32gui.GetClientRect(gui.hwnd)
+        return left <= bounds.left < bounds.right <= left + width and top <= bounds.top < bounds.bottom <= top + height
+    wait(last_in_window, f"last of {len(slots)} rows visible on screen")
+    gui.keys("{HOME}")
+    focus_slot(gui, slots[0])
+
+
+def exercise_manager_table(gui, records, evidence):
+    slots = [row["slot"] for row in records]
+    walk_all_sensors(gui, slots)
+    gui.keys("^f")
+    wait(lambda: gui.api.GetFocusedElement().CurrentName == "Filter Sensor", "Ctrl+F focuses the sensor filter")
+    cases = (
+        ("Sensor", "probe680f", slots[-6:]),
+        ("Physical ID", "0x04", []),
+        ("Application ID", "0x680C", [r["slot"] for r in records if r["application_id"] == 0x680C]),
+        ("Route / sub-ID", "sub 6", [r["slot"] for r in records if r["sub_id"] == 6]),
+    )
+    for column, query, expected in cases:
+        gui.set_text(f"Filter {column}", query)
+        expect_slots(gui, expected)
+        gui.press("Clear filters")
+        expect_slots(gui, slots)
+
+    for column, key in (
+        ("Sensor", lambda r: r["name"].lower()),
+        ("Physical ID", lambda r: r["physical_id"]),
+        ("Application ID", lambda r: r["application_id"]),
+        ("Route / sub-ID", lambda r: (r["module"], r["band"], r["routing"], r["sub_id"])),
+    ):
+        for reverse in (False, True):
+            gui.press(f"Sort by {column}")
+            expect_slots(gui, [r["slot"] for r in sorted(records, key=key, reverse=reverse)])
+        gui.press(f"Sort by {column}")
+        expect_slots(gui, slots)
+
+    choose_sensors(gui, 0, 95)
+    gui.press("Sort by Route / sub-ID")
+    gui.press("Sort by Route / sub-ID")
+    for column, query in (("Sensor", "probe680"), ("Physical ID", "0x03"),
+                          ("Application ID", "680F"), ("Route / sub-ID", "sub 6")):
+        gui.set_text(f"Filter {column}", query)
+    expect_slots(gui, [95])
+    gui.containing("2 selected", "1 hidden by filter")
+    gui.capture(evidence, "egui-manager-column-filters.png")
+    gui.set_text("Filter Physical ID", "04")
+    expect_slots(gui, [])
+    gui.shown("No sensors match these filters.")
+    gui.shown("Clear selection")
+    gui.press("Clear filters")
+    descending_routes = sorted(records, key=lambda r: (r["module"], r["band"], r["routing"], r["sub_id"]), reverse=True)
+    expect_slots(gui, [r["slot"] for r in descending_routes])
+    gui.press("Sort by Route / sub-ID")
+    expect_slots(gui, slots)
+    gui.shown("2 selected")
+    clear_selection(gui)
+    print("All 96 rows were reachable by keyboard. Four independent and intersecting filters and all three sort states passed.", flush=True)
+
+
+def edit_sorted_row(gui, cli, source, scratch, env):
+    gui.press("Sort by Sensor")
+    gui.press("Sort by Sensor")
+    gui.focus(sensor(gui, 0))
+    gui.keys("{HOME}")
+    focus_slot(gui, 95)
+    gui.keys("{SPACE}")
+    gui.shown("1 selected")
+    gui.set_text("Physical ID (hex)", "04")
+    gui.press("Stage IDs")
+    gui.containing("Sensor: Probe680F6 [95]", "Physical ID: 04")
+    gui.press("Preview edits")
+    gui.shown("Field: Probe680F6 / Physical ID, Current: 03, Proposed: 04, Slot: 95")
+    output = scratch / "sorted-first-row.bin"
+    save(gui, output)
+    expected = scratch / "sorted-first-row-cli.bin"
+    subprocess.run([cli, "repair", source, "--output", expected, "--set", "95:04:-"],
+                   check=True, env=env, stdout=subprocess.DEVNULL)
+    assert output.read_bytes() == expected.read_bytes()
+    open_current(gui, source)
+    gui.press("Manage sensors")
+    print("First visible row after descending sort edited true slot 95 and matched an independent CLI export.", flush=True)
+
+
 def bulk_group(gui, cli, source, scratch, env, evidence):
     gui.shown("Add sensor…")  # --advanced entered this view directly with the requested model
-    choose_sensors(gui, 0)
-    gui.press("Next")
-    gui.press(sensor(gui, 33), "{SPACE}")
-    gui.containing("2 selected", "1 on other pages")
-    clear_selection(gui)
-    gui.press("Previous")
+    exercise_manager_table(gui, inspect(cli, source, env)["sensors"], evidence)
+    edit_sorted_row(gui, cli, source, scratch, env)
     choose_sensors(gui, 0, 6)
     assert not enabled(gui, "Stage IDs") and not enabled(gui, "Copy selected")
-    gui.set_text("Filter", "6800")
+    gui.set_text("Filter Sensor", "6800")
     gui.containing("2 selected", "1 hidden by filter")
     clear_selection(gui)
     gui.press("Select filtered")
@@ -366,7 +477,20 @@ def bulk_group(gui, cli, source, scratch, env, evidence):
     previous = win32gui.GetWindowRect(gui.hwnd)
     win32gui.MoveWindow(gui.hwnd, previous[0], previous[1], 865, 640, True)
     gui.shown("Application ID: 680F")
+    gui.press("Sort by Application ID")
+    gui.keys("^f")
+    wait(lambda: gui.api.GetFocusedElement().CurrentName == "Filter Sensor", "compact Ctrl+F focuses first header filter")
+    for column in ("Physical ID", "Application ID", "Route / sub-ID"):
+        for name in (f"Sort by {column}", f"Filter {column}"):
+            gui.keys("{TAB}")
+            wait(lambda: gui.api.GetFocusedElement().CurrentName == name, f"compact Tab reaches {name}")
+    gui.keys("sub 6")
+    expect_slots(gui, [5])
     gui.capture(evidence, "egui-advanced-compact.png")
+    gui.keys("^a{BACKSPACE}")
+    expect_slots(gui, list(range(6)))
+    gui.press("Sort by Application ID")
+    gui.press("Sort by Application ID")
     win32gui.MoveWindow(gui.hwnd, *previous[:2], previous[2] - previous[0], previous[3] - previous[1], True)
     gui.press("Undo selected IDs")
     for slot in range(6):
@@ -385,6 +509,16 @@ def bulk_group(gui, cli, source, scratch, env, evidence):
     gui.shown("Paste sensor group")
     gui.set_text("Application ID (hex)", "680F")
     gui.press("Paste group")
+    gui.containing("Sensor group pasted")
+    if enabled(gui, "Clear filters"):
+        gui.press("Clear filters")
+    walk_all_sensors(gui, list(range(102)))
+    gui.press("Sort by Physical ID")
+    expect_slots(gui, list(range(102)))
+    gui.press("Sort by Physical ID")
+    expect_slots(gui, list(range(96, 102)) + list(range(96)))
+    gui.shown("6 selected")
+    gui.press("Sort by Physical ID")
     gui.press("Preview edits")
     output = scratch / "bulk-xact.bin"
     save(gui, output)
