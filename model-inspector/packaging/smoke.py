@@ -289,6 +289,7 @@ def exercise_sensor_management(launch, cli, package, scratch, env, runtime):
     sensor_rows = [(row[0].removesuffix(" • staged"), row[1]) for row in rows(table)[2:]]
     assert sensor_rows == [("Bench new [2]", "05"), ("Bench new [3]", "06")], sensor_rows
 
+    table.get_item(3).deselect()
     table.get_item(2).select()
     editors[1].set_edit_text("06")
     press_button(window, "Stage change")
