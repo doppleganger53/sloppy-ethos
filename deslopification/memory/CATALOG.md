@@ -16,7 +16,7 @@ Pre-optimization baseline (before Issue #16 on 2026-02-26):
 Current snapshot (auto-generated, excludes `CATALOG.md`):
 
 - Files: 153
-- Total size: 290,673 bytes
+- Total size: 290,773 bytes
 - Total lines: 7,340
 - Distribution by artifact:
   - session notes: 143
