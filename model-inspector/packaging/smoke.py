@@ -52,6 +52,10 @@ def close_editor(window):
 
 def choose_file(app, window, button, dialog_title, filename):
     window.child_window(title=button, class_name="Button").wrapper_object().post_message(0x00F5)  # BM_CLICK
+    select_file_dialog(app, dialog_title, filename)
+
+
+def select_file_dialog(app, dialog_title, filename):
     dialog = app.window(title=dialog_title, class_name="#32770")
     dialog.wait("visible", timeout=15)
     try:
@@ -461,7 +465,7 @@ def run_smoke(package, fixtures, runtime=None):
                 if not node:
                     raise RuntimeError("The optional firmware check requires Node.js.")
                 launch_env = {**env, "PATH": os.pathsep.join((str(Path(node).parent),env["PATH"]))}
-            process = subprocess.Popen([str(gui), *map(str, paths)], cwd=scratch, env=launch_env)
+            process = subprocess.Popen([str(gui), "--advanced", *map(str, paths)], cwd=scratch, env=launch_env)
             apps.append(process)
             app = Application(backend="win32").connect(process=process.pid, timeout=20)
             return app, app.window(title="ETHOS Model Inspector", class_name_re="(?!#32770).*")

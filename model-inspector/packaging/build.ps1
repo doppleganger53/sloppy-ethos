@@ -42,7 +42,7 @@ try {
     $env:CARGO_PROFILE_RELEASE_STRIP = 'symbols'
     & cargo build --locked --release -p ethos-model-inspector -p ethos-model-cli
     if ($LASTEXITCODE -ne 0) { throw 'Desktop build failed.' }
-    $metadata = (& cargo metadata --locked --format-version 1 | Out-String) | ConvertFrom-Json
+    $metadata = (& cargo metadata --locked --format-version 1 --filter-platform $hostTarget | Out-String) | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0) { throw 'Unable to resolve the workspace for packaging.' }
     $desktop = $metadata.packages | Where-Object name -eq 'ethos-model-inspector'
     $version = $desktop.version
@@ -66,6 +66,8 @@ try {
             Add-PackageFile (Join-Path $project $doc) $doc
         }
         Add-PackageFile (Join-Path $project '../LICENSE') 'LICENSE.txt'
+        # The published egui crates refer to the shared upstream license.
+        Add-PackageFile (Join-Path $PSScriptRoot 'licenses/egui-LICENSE-MIT.txt') 'licenses/egui/LICENSE-MIT.txt'
         $corpus = Join-Path $project 'fixtures'
         $manifestPath = Join-Path $corpus 'manifest.json'
         $manifest = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
@@ -94,6 +96,11 @@ try {
             $root = Split-Path $package.manifest_path
             foreach ($license in (Get-ChildItem -LiteralPath $root -File | Where-Object Name -Match '^(LICENSE|COPYING|NOTICE)([-.].*)?$')) {
                 Add-PackageFile $license.FullName ("licenses/{0}-{1}/{2}" -f $package.name, $package.version, $license.Name)
+            }
+            if ($package.name -eq 'epaint_default_fonts') {
+                foreach ($notice in (Get-ChildItem -LiteralPath (Join-Path $root 'fonts') -Filter '*.txt' -File)) {
+                    Add-PackageFile $notice.FullName ("licenses/{0}-{1}/fonts/{2}" -f $package.name, $package.version, $notice.Name)
+                }
             }
         }
     } finally {

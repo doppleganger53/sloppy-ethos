@@ -10,7 +10,9 @@ The [desktop inspector and CLI](../model-inspector/README.md) share the current
 Rust implementation. The [format evidence](../model-inspector/FORMAT.md) and [variant and enum catalog](../model-inspector/SCHEMA_CATALOG.md)
 record firmware-generated fixtures, verified byte layouts and remaining opaque regions for the `0.1.37` target.
 
-The pilot selected **egui/eframe** for the desktop UI after finding its comparison view easier to navigate and read. The current Windows ZIP uses NWG. The [usability study and delivery handoff](../model-inspector/docs/usability-146/README.md) records how the egui migration will reuse the Rust session for comparison, staging and verified export.
+The Windows Inspector opens in **egui/eframe**, the pilot's choice for navigating and reading comparison results. It uses the shared Rust session for inspection, ID repair, dependency navigation and verified export. **Advanced tools…** opens the NWG sensor-management interface for group edits and structural changes. [Framework decision](../model-inspector/docs/usability-146/README.md) · [Desktop guide](../model-inspector/README.md)
+
+The [packaged Windows walkthrough](../model-inspector/docs/usability-147/README.md) records the comparison, repair and dependency checks against synthetic X20 Pro AW FCC backups.
 
 ## First release scope
 

@@ -8,16 +8,20 @@ To try it with synthetic data, open `examples/throttle-after.bin` as the current
 
 ## Open, compare and repair telemetry IDs
 
-1. Choose **Open current…** and select the model you want to inspect. Choose **Compare backup…** to add an earlier model. You can also launch the inspector with one current file, or with two paths in **backup, current** order.
-2. Select **Model settings** or one of its sections. **Search** filters names, stored values and paths. Select a field and choose **Inspect bytes** to see its full byte range, raw opaque bytes, or unresolved enum details. **Differences** displays the backup and current values together.
-3. Select **Telemetry IDs**. Search for a sensor label, Physical ID or Application ID. Select the sensor, enter its intended hexadecimal values and choose **Stage change**.
-4. Choose **Preview edits** to see the current and proposed values. Resolve any validation messages, then choose **Save copy…** and supply a new filename. The inspector verifies the saved file by reopening it. The current file and backup stay available for comparison.
+1. Choose **Open current model…** (Ctrl+O), then **Compare earlier backup…** (Ctrl+B). You can also launch the inspector with one current file or with two paths in **backup, current** order.
+2. In **Differences**, read the **Earlier backup** and **Current model** values. Use Ctrl+F to filter by field name or value. In the throttle example, filtering for `6803` finds the four changed Application IDs. **Model settings** lets you browse the decoded current model and inspect a field's bytes.
+3. Select a changed ID with a unique sensor match to repair it directly. **Show in Telemetry IDs** takes you to its slot in the current model. Enter the intended hexadecimal ID and choose **Stage change**.
+4. Choose **Preview edits**, read the **Current** and **Proposed** values, then choose **Save copy…** and enter a new filename. The inspector verifies the saved copy. Choose **Validate in ETHOS…** for an optional firmware read-back.
 
 Settings and differences follow the [FrSky Model Setup menu order](https://ethos-doc.frsky-rc.com/model-setup/overview/). File metadata and opaque regions appear after the radio's settings. All non-telemetry-ID rows display `Read only` (or `Opaque` / `Unresolved enum`) in **Model settings** for side-by-side inspection, byte views, and dependency analysis.
 
 The ID shown by the backup is a comparison value. Choose repair values from your actual sensor configuration.
 
+Use Tab to reach a result and the up and down arrows to move between rows. For an object with decoded dependencies, choose **Dependencies** or press Shift+F10 on its row. **Referenced by** shows what relies on the object. Select a link to follow it, **Back** to retrace it, or **Close** to return to the result.
+
 ## Manage telemetry sensors
+
+Choose **Advanced tools…** for group editing, adding, copying or deleting sensors. This opens the classic Inspector in a separate window with the same files. Save or undo pending edits first. After saving a repair, Advanced tools opens the verified copy as the current model. You can also launch `ethos-model-inspector.exe --advanced` with the usual file arguments.
 
 - In **Telemetry IDs**, choose **Add sensor…** to start with blank S.Port fields. The inspector uses firmware-captured defaults for the entered Application ID and Sub-ID. **Preview edits** lists the required fields for any incomplete row. For an example, use module `0`, band `1`, routing `0`, sub-ID `0`, Physical ID `05` and Application ID `6803` in `fixtures/layout-references.bin`.
 - Select a row, choose **Copy**, then **Paste**. The new entry retains the source settings. Change a pasted S.Port entry's IDs before exporting if it duplicates another key. **Edit sensor…** is available only for incomplete staged drafts.
@@ -74,9 +78,10 @@ The package is created in Cargo's `target/package/` directory. To exercise the p
 
 ```powershell
 python -m pip install pywinauto==0.6.9
+python packaging/egui_smoke.py C:\scratch\inspector fixtures
 python packaging/smoke.py C:\scratch\inspector fixtures
 ```
 
-The smoke test also checks unsupported-format reporting. Supply `--runtime C:\sim\X20PROAW-FCC-1.6.8` to test the optional validation button using a separately installed Node.js.
+The first smoke test drives the packaged egui interface. The second covers the advanced sensor-management controls. Supply `--runtime C:\sim\X20PROAW-FCC-1.6.8` to test the optional validation button using a separately installed Node.js.
 
 Desktop builds run in the dedicated **ETHOS model inspector** workflow. A tag of the form `ethos-model-inspector-v<VERSION>` prepares a draft desktop release after the package, portable codec and Windows package smoke jobs pass. A rerun can refresh an existing draft. If the release has already been published, its assets are preserved.

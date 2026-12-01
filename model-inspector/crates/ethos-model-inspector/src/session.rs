@@ -1,6 +1,6 @@
 use ethos_model::{
-    compare, Change, DeletePreview, Dependencies, Difference, Edit, Field, Model, SensorCopy,
-    SensorDraft, Value,
+    compare, Change, DeletePreview, Dependencies, DiffKind, Difference, Edit, Field, Model,
+    SensorCopy, SensorDraft, Value,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -49,14 +49,19 @@ fn ordered_diff(backup: &Model, current: &Model) -> Vec<Difference> {
     differences
 }
 
-fn sensor_id_path(path: &str) -> Option<(usize, bool)> {
+fn sensor_field(path: &str) -> Option<(usize, &str)> {
     let (slot, field) = path.strip_prefix("telemetry.sensors[")?.split_once("].")?;
+    Some((slot.parse().ok()?, field))
+}
+
+fn sensor_id_path(path: &str) -> Option<(usize, bool)> {
+    let (slot, field) = sensor_field(path)?;
     let is_physical = match field {
         "physical_id" => true,
         "application_id" => false,
         _ => return None,
     };
-    Some((slot.parse().ok()?, is_physical))
+    Some((slot, is_physical))
 }
 
 pub struct OpenModel {
@@ -119,10 +124,21 @@ pub enum Target {
     Draft(usize),
 }
 
+impl Target {
+    pub fn sensor_slot(&self) -> Option<usize> {
+        match self {
+            Self::Sensor(slot) => Some(*slot),
+            Self::Field(path) => sensor_field(path).map(|(slot, _)| slot),
+            Self::Draft(_) => None,
+        }
+    }
+}
+
 pub struct Row {
     pub cells: [String; 4],
     pub target: Option<Target>,
     pub searchable: String,
+    pub section: Option<String>,
 }
 
 impl Row {
@@ -132,6 +148,7 @@ impl Row {
             cells,
             target,
             searchable,
+            section: None,
         }
     }
 }
@@ -250,16 +267,18 @@ impl Session {
                 .iter()
                 .filter(|d| section.as_ref().is_none_or(|s| s == &d.section))
                 .map(|d| {
-                    Row::new(
+                    let mut row = Row::new(
                         [
                             d.path.clone(),
                             d.before.clone().unwrap_or_default(),
                             d.after.clone().unwrap_or_default(),
                             d.kind.to_string(),
                         ],
-                        None,
+                        self.difference_target(d),
                         &format!("{} {}", d.section, section_label(&d.section)),
-                    )
+                    );
+                    row.section = Some(d.section.clone());
+                    row
                 })
                 .collect(),
             View::Telemetry => {
@@ -470,6 +489,23 @@ impl Session {
         rows.into_iter()
             .filter(|r| r.searchable.contains(search))
             .collect()
+    }
+
+    fn difference_target(&self, diff: &Difference) -> Option<Target> {
+        // The comparison still describes the opened file after a structural edit.
+        // Applied additions or deletions can invalidate its stored field paths.
+        if self.original.is_some() {
+            return None;
+        }
+        let path = diff.current_field.as_ref()?;
+        if diff.kind == DiffKind::Changed {
+            if let Some((slot, _)) = sensor_id_path(path) {
+                if self.field(path).is_some_and(|field| field.editable) {
+                    return Some(Target::Sensor(slot));
+                }
+            }
+        }
+        Some(Target::Field(path.clone()))
     }
 
     pub fn ids(&self, slot: usize) -> Option<(u8, u16)> {
@@ -1042,6 +1078,39 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../fixtures")
             .join(name)
+    }
+
+    #[test]
+    fn a_repair_uses_the_current_slot_after_reordering() {
+        let mut session = Session::default();
+        session
+            .open(
+                &fixture("throttle-reordered.bin"),
+                Some(&fixture("throttle-after.bin")),
+            )
+            .unwrap();
+        let view = View::Differences(None);
+        let changes = session.rows(&view, "Throttle amps [slot 0].application_id");
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].target, Some(Target::Sensor(1)));
+        assert_eq!(changes[0].section.as_deref(), Some("Telemetry"));
+        assert_eq!(session.model().unwrap().sensors()[1].name, "Throttle amps");
+        assert!(session
+            .rows(&view, "Moved")
+            .iter()
+            .all(|row| row.target.is_none()));
+        assert!(session
+            .rows(&view, "Removed")
+            .iter()
+            .all(|row| row.target.is_none()));
+
+        session
+            .delete_sensors(&[Target::Sensor(0)], false, false)
+            .unwrap();
+        assert!(session
+            .rows(&view, "")
+            .iter()
+            .all(|row| row.target.is_none()));
     }
 
     #[test]

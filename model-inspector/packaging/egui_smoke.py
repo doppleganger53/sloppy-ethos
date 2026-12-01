@@ -1,0 +1,373 @@
+"""Exercise the packaged default Inspector through Windows UI Automation and real file dialogs."""
+
+import argparse
+from contextlib import contextmanager
+import ctypes
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+from time import monotonic, sleep
+
+# Use physical coordinates for the window-sized screenshot on a scaled display.
+ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+
+import win32gui
+import win32process
+from pywinauto import Application, keyboard
+from pywinauto.uia_defines import IUIA
+from comtypes import COMError
+from win32com.client import GetObject
+
+from smoke import select_file_dialog
+
+
+TITLE = "ETHOS Model Inspector"
+OPEN = "Choose the current model"
+COMPARE = "Choose the earlier backup to compare"
+SAVE = "Save repaired model as a new file"
+THROTTLE = "Field: Throttle amps [slot 0].application_id, Earlier backup: 6803, Current model: 6802, Change: Changed"
+PREVIEW = "Field: Throttle amps / Application ID, Current: 6802, Proposed: 6803, Slot: 0"
+
+
+def wait(read, description, timeout=20):
+    deadline = monotonic() + timeout
+    while True:
+        try:
+            value = read()
+            if value:
+                return value
+        except COMError:
+            # AccessKit can replace a control between layout and the property query.
+            pass
+        if monotonic() >= deadline:
+            raise AssertionError(f"Timed out waiting for {description}")
+        sleep(0.08)
+
+
+def process_windows():
+    found = []
+    def collect(hwnd, _):
+        if win32gui.IsWindowVisible(hwnd) and win32gui.GetWindowText(hwnd) == TITLE:
+            found.append((win32process.GetWindowThreadProcessId(hwnd)[1], hwnd))
+    win32gui.EnumWindows(collect, None)
+    return found
+
+
+class InspectorWindow:
+    def __init__(self, process, hwnd):
+        self.process = process
+        self.hwnd = hwnd
+        self.win32 = Application(backend="win32").connect(process=process.pid)
+        self.win32.window(handle=hwnd).wrapper_object().set_focus()
+        self.ui = IUIA()
+        self.api = self.ui.iuia
+        self.scope = self.ui.tree_scope["descendants"]
+
+    def root(self):
+        return self.api.ElementFromHandle(self.hwnd)
+
+    def find(self, name, focusable=False):
+        condition = self.api.CreatePropertyCondition(self.ui.UIA_dll.UIA_NamePropertyId, name)
+        if focusable:
+            condition = self.api.CreateAndCondition(condition, self.api.CreatePropertyCondition(
+                self.ui.UIA_dll.UIA_IsKeyboardFocusablePropertyId, True))
+        return self.root().FindFirst(self.scope, condition)
+
+    def names(self):
+        prop = self.ui.UIA_dll.UIA_NamePropertyId
+        cache = self.api.CreateCacheRequest()
+        cache.AddProperty(prop)
+        nodes = self.root().FindAllBuildCache(self.scope, self.api.CreateTrueCondition(), cache)
+        return [nodes.GetElement(i).GetCachedPropertyValue(prop) for i in range(nodes.Length)]
+
+    def shown(self, name):
+        return wait(lambda: self.find(name), repr(name))
+
+    def containing(self, *parts, timeout=20):
+        return wait(lambda: next((n for n in self.names() if n and all(p in n for p in parts)), None),
+                    repr(parts), timeout)
+
+    def focus(self, name):
+        if self.api.GetFocusedElement().CurrentName == name:
+            return
+        node = wait(lambda: self.find(name, focusable=True), f"focusable {name!r}")
+        assert node.CurrentIsEnabled, f"Disabled {name!r}"
+        node.SetFocus()
+        wait(lambda: self.api.GetFocusedElement().CurrentName == name, f"keyboard focus on {name!r}")
+
+    def keys(self, sequence):
+        hwnd = win32gui.GetForegroundWindow()
+        assert win32process.GetWindowThreadProcessId(hwnd)[1] == self.process.pid, "Inspector lost desktop focus"
+        keyboard.send_keys(sequence, pause=0.015)
+
+    def press(self, name):
+        self.focus(name)
+        self.keys("{ENTER}")
+
+    def shortcut_dialog(self, shortcut, title, filename):
+        self.keys(shortcut)
+        select_file_dialog(self.win32, title, filename)
+
+    def set_text(self, caption, value):
+        self.focus(caption)
+        self.keys("^a{BACKSPACE}" + value)
+
+    def capture(self, evidence, filename):
+        if evidence is None:
+            return
+        from PIL import ImageGrab
+        # Keep the image inside the foreground app's client area even if multiple monitors are present.
+        assert win32gui.GetForegroundWindow() == self.hwnd
+        sleep(0.2)
+        left, top = win32gui.ClientToScreen(self.hwnd, (0, 0))
+        _, _, width, height = win32gui.GetClientRect(self.hwnd)
+        frame = ImageGrab.grab(bbox=(left, top, left + width, top + height), all_screens=True)
+        assert frame.convert("L").getextrema()[0] < 120 and frame.convert("L").getextrema()[1] > 230
+        frame.save(evidence / filename)
+        dpi = ctypes.windll.user32.GetDpiForWindow(self.hwnd)
+        print(f"{filename}: GetDpiForWindow={dpi}, {width} x {height} client pixels", flush=True)
+
+
+@contextmanager
+def launch(exe, scratch, env, paths=()):
+    with subprocess.Popen([exe, *paths], cwd=scratch, env=env) as process:
+        hwnd = None
+        try:
+            def window():
+                if process.poll() is not None:
+                    raise RuntimeError(f"Inspector exited before creating its window: {process.returncode}")
+                return next((h for pid, h in process_windows() if pid == process.pid), None)
+            hwnd = wait(window, "default Inspector window", 40)
+            yield InspectorWindow(process, hwnd)
+        finally:
+            if hwnd and process.poll() is None and win32gui.IsWindow(hwnd):
+                win32gui.PostMessage(hwnd, 0x0010, 0, 0)
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                process.kill()
+
+
+def repair_workflow(gui, package, before, after, scratch, runtime, evidence):
+    originals = (before.read_bytes(), after.read_bytes())
+    gui.shown("Open the current model, then choose its earlier backup to see what changed.")
+    assert not gui.find("Compare earlier backup…").CurrentIsEnabled
+    gui.shortcut_dialog("^o", OPEN, after)
+    gui.shown(after.name)
+    gui.shortcut_dialog("^b", COMPARE, before)
+    gui.shown(THROTTLE)
+    for heading in ("Earlier backup", "Current model", "Telemetry", "File metadata"):
+        node = gui.shown(heading)
+        rect = node.CurrentBoundingRectangle
+        assert rect.right > rect.left and rect.bottom > rect.top and not node.CurrentIsOffscreen, heading
+    gui.keys("^f")
+    wait(lambda: gui.api.GetFocusedElement().CurrentName == "Filter", "Ctrl+F focuses Filter")
+    gui.keys("6803")
+    gui.shown("4 rows")
+    gui.keys("^a{BACKSPACE}nomatchingfield")
+    gui.shown("No rows match this filter.")
+    gui.keys("^a{BACKSPACE}")
+    gui.shown("5 rows")
+    gui.focus(THROTTLE)
+    gui.keys("{TAB}")
+    next_row = wait(lambda: gui.api.GetFocusedElement().CurrentName if
+                    gui.api.GetFocusedElement().CurrentName != THROTTLE else None, "Tab leaves first result")
+    gui.keys("+{TAB}")
+    wait(lambda: gui.api.GetFocusedElement().CurrentName == THROTTLE, "Shift+Tab returns to first result")
+    gui.capture(evidence, "egui-differences-display.png")
+    gui.keys("{DOWN}")
+    wait(lambda: gui.api.GetFocusedElement().CurrentName == next_row, "Down advances to next result")
+    gui.keys("{UP}")
+    wait(lambda: gui.api.GetFocusedElement().CurrentName == THROTTLE, "Up returns to first result")
+    print(f"Forward and reverse Tab from first result: {next_row}", flush=True)
+    gui.keys("{ENTER}")
+    wait(lambda: gui.api.GetFocusedElement().CurrentName == "Application ID (hex)", "Enter focuses the selected ID")
+    gui.capture(evidence, "egui-selected-repair.png")
+    gui.set_text("Application ID (hex)", "6803")
+    gui.press("Stage change")
+    gui.containing("Staged edits: 1")
+    gui.press("Preview edits")
+    gui.shown(PREVIEW)
+    gui.capture(evidence, "egui-preview.png")
+    gui.press("Save copy…")
+    exported = scratch / "desktop-repaired.bin"
+    select_file_dialog(gui.win32, SAVE, exported)
+    gui.containing("Verified copy saved", exported.name)
+    cli = package / "ethos-model.exe"
+    expected = scratch / "cli-repaired.bin"
+    subprocess.run([cli, "repair", after, "--output", expected, "--set", "0:-:6803"],
+                   check=True, stdout=subprocess.DEVNULL)
+    assert exported.read_bytes() == expected.read_bytes()
+    assert (before.read_bytes(), after.read_bytes()) == originals
+    decoded = json.loads(subprocess.check_output([cli, "inspect", exported, "--json"]))
+    assert decoded["sensors"][0]["application_id"] == 0x6803
+    print("Default GUI staged, previewed and saved a verified copy identical to the CLI.", flush=True)
+    if runtime:
+        gui.press("Validate in ETHOS…")
+        select_file_dialog(gui.win32, "Choose the extracted X20 Pro AW FCC simulator", runtime)
+        result = gui.containing("0.1.37", timeout=80)
+        assert "ok" in result.lower() or "converted" in result.lower(), result
+        assert exported.read_bytes() == expected.read_bytes()
+        gui.press("Close")
+        print("Firmware result:", next(line for line in result.splitlines() if " -> " in line), flush=True)
+
+
+def dependency_workflow(gui, package):
+    gui.shortcut_dialog("^o", OPEN, package / "fixtures/layout-references.bin")
+    gui.shown("layout-references.bin")
+    gui.press("Telemetry IDs")
+    sensor = gui.containing("Sensor: Repeated [1]", "Application ID:")
+    gui.press(sensor)
+    gui.focus(sensor)
+    gui.keys("+{F10}")
+    gui.press("Referenced by")
+    gui.press("Ref timer (timers[0])")
+    gui.press("screens[0].widgets[1]")
+    gui.shown("No further decoded objects reference this object.")
+    gui.press("Back")
+    gui.shown("screens[0].widgets[1]")
+    gui.press("Close")
+    wait(lambda: gui.api.GetFocusedElement().CurrentName == sensor, "dependency modal returns focus to the selected row")
+    gui.keys("{VK_APPS}")
+    gui.shown("No further decoded references from this object.")
+    gui.press("Close")
+    gui.press("Dependencies")
+    gui.shown("No further decoded references from this object.")
+    gui.press("Close")
+    print("Default GUI followed Repeated sensor 1 to timer 0 and its screen widget, then returned.", flush=True)
+
+
+def moved_sensor_workflow(gui, package, earlier, scratch):
+    current = package / "fixtures/throttle-reordered.bin"
+    gui.shortcut_dialog("^o", OPEN, current)
+    gui.shown(current.name)
+    gui.shortcut_dialog("^b", COMPARE, earlier)
+    gui.press(gui.containing("Field: Throttle amps [slot 0].application_id", "Earlier backup: 6802", "Current model: 6803"))
+    gui.press("Show in Telemetry IDs")
+    target = gui.containing("Sensor: Throttle amps [1]", "Application ID: 6803")
+    wait(lambda: gui.api.GetFocusedElement().CurrentName == target, "matched current slot 1 has focus")
+    gui.set_text("Application ID (hex)", "6802")
+    gui.press("Stage change")
+    gui.containing("Staged edits: 1")
+    gui.press("Preview edits")
+    gui.shown("Field: Throttle amps / Application ID, Current: 6803, Proposed: 6802, Slot: 1")
+    gui.press("Save copy…")
+    output = scratch / "moved-repair.bin"
+    select_file_dialog(gui.win32, SAVE, output)
+    gui.containing("Verified copy saved", output.name)
+    expected = scratch / "moved-cli.bin"
+    subprocess.run([package / "ethos-model.exe", "repair", current, "--output", expected, "--set", "1:-:6802"],
+                   check=True, stdout=subprocess.DEVNULL)
+    assert expected.read_bytes() == output.read_bytes()
+    print("Moved sensor matched backup slot 0 to current slot 1; saved bytes agree with CLI.", flush=True)
+
+
+def ambiguous_workflow(gui, package, scratch):
+    earlier = package / "fixtures/id-conflict.bin"
+    current = scratch / "identical-labels-changed.bin"
+    subprocess.run([package / "ethos-model.exe", "repair", earlier, "--output", current,
+                    "--set", "0:-:6800", "--set", "1:-:6801"], check=True, stdout=subprocess.DEVNULL)
+    gui.shortcut_dialog("^o", OPEN, current)
+    gui.shown(current.name)
+    gui.shortcut_dialog("^b", COMPARE, earlier)
+    gui.press(gui.containing("Field: Twin", "Change: Ambiguous"))
+    gui.containing("Several sensors match")
+    assert not gui.find("Stage change")
+    assert not gui.find("Show in Telemetry IDs")
+    gui.shortcut_dialog("^b", COMPARE, current)
+    gui.shown("No decoded differences.")
+    invalid = scratch / "unsupported.bin"
+    raw = bytearray(current.read_bytes())
+    raw[5:8] = bytes([99, 1, 37])
+    invalid.write_bytes(raw)
+    gui.shortcut_dialog("^o", OPEN, invalid)
+    gui.containing("99.1.37")
+    gui.shown(current.name)
+    print("Ambiguous matches, identical files and recovery from an unsupported file passed.", flush=True)
+
+
+def advanced_entry(gui):
+    wmi = GetObject("winmgmts:")
+    gui.press("Advanced tools…")
+    def child_window():
+        children = {int(row.ProcessId) for row in wmi.ExecQuery(
+            f"SELECT ProcessId FROM Win32_Process WHERE ParentProcessId={gui.process.pid}")}
+        return next(((pid, h) for pid, h in process_windows() if pid in children), None)
+    pid, hwnd = wait(child_window, "retained advanced editor launched from the default UI")
+    advanced = Application(backend="win32").connect(process=pid)
+    try:
+        window = advanced.window(handle=hwnd)
+        window.child_window(class_name="SysTreeView32").wait("visible", timeout=15)
+        window.child_window(class_name="SysListView32").wait("visible", timeout=15)
+        assert window.child_window(title="Open current…", class_name="Button").exists()
+    finally:
+        win32gui.PostMessage(hwnd, 0x0010, 0, 0)
+        advanced.wait_for_process_exit(timeout=10)
+    print("Advanced tools launched the packaged Win32 editor.", flush=True)
+
+
+def compare_sizes(exe, scratch, env, before, after, evidence):
+    if evidence:
+        with launch(exe, scratch, {**env, "__COMPAT_LAYER": "DPIUNAWARE"}, [before, after]) as normal:
+            normal.shown(THROTTLE)
+            assert ctypes.windll.user32.GetDpiForWindow(normal.hwnd) == 96
+            normal.focus(THROTTLE)
+            normal.capture(evidence, "egui-differences-96.png")
+    with launch(exe, scratch, env, [before, after]) as small:
+        small.shown(THROTTLE)
+        scale = ctypes.windll.user32.GetDpiForWindow(small.hwnd) / 96
+        win32gui.MoveWindow(small.hwnd, 96, 96, round(696 * scale), round(520 * scale), True)
+        small.shown("Earlier backup: 6803")
+        small.shown("Current model: 6802")
+        small.focus(THROTTLE)
+        small.capture(evidence, "egui-differences-laptop.png")
+        long_name = scratch / (
+            "North field practice - throttle current sensor - retained seasonal backup "
+            "from the autumn flight log - before the bench review.bin")
+        shutil.copyfile(before, long_name)
+        small.shortcut_dialog("^b", COMPARE, long_name)
+        small.shown(long_name.name)
+        small.shown(THROTTLE)
+        small.capture(evidence, "egui-long-filename.png")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("package", type=Path)
+    parser.add_argument("fixtures", type=Path)
+    parser.add_argument("--runtime", type=Path, help="Validate the saved copy with the pinned FrSky runtime and Node")
+    parser.add_argument("--evidence", type=Path, help="Capture client PNGs on an interactive Windows desktop (Pillow)")
+    args = parser.parse_args()
+    package = args.package.resolve()
+    examples = args.fixtures.resolve()
+    exe = package / "ethos-model-inspector.exe"
+    before, after = (examples / f"throttle-{side}.bin" for side in ("before", "after"))
+    runtime = args.runtime.resolve() if args.runtime else None
+    evidence = args.evidence.resolve() if args.evidence else None
+    if evidence:
+        evidence.mkdir(parents=True, exist_ok=True)
+    system = Path(os.environ["SystemRoot"])
+    paths = [system / "System32", system]
+    if runtime:
+        node = shutil.which("node")
+        if not node:
+            raise RuntimeError("Optional runtime validation needs Node.js.")
+        paths.append(Path(node).parent)
+    env = dict(os.environ, PATH=os.pathsep.join(str(p) for p in paths))
+    with tempfile.TemporaryDirectory(prefix="ethos-147-smoke-") as directory:
+        scratch = Path(directory)
+        with launch(exe, scratch, env) as gui:
+            repair_workflow(gui, package, before, after, scratch, runtime, evidence)
+            dependency_workflow(gui, package)
+            moved_sensor_workflow(gui, package, after, scratch)
+            ambiguous_workflow(gui, package, scratch)
+            advanced_entry(gui)
+        compare_sizes(exe, scratch, env, before, after, evidence)
+    print("Packaged default Inspector smoke passed.")
+
+
+if __name__ == "__main__":
+    main()
