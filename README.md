@@ -21,9 +21,9 @@ If you want to play around with finding repeatable, low-maintenance ways to effi
 Ethos Lua script workspace. Current active script directories include
 `SensorList`, `BoundryMap`, `SmartMapper`, and `ethos_events`.
 
-The Windows desktop editor opens ETHOS model backups, compares settings, and
-exports selected changes to a separate model file. Start with the bundled
-sample pair in the [ETHOS Model Editor guide](model-editor/README.md).
+The Windows desktop inspector opens ETHOS model backups, compares settings, and
+exports verified telemetry ID or sensor-management changes to a separate model file. Start with the bundled
+sample pair in the [ETHOS Model Inspector guide](model-inspector/README.md).
 
 ## Script Inventory and 26.1 Compatibility Status
 
