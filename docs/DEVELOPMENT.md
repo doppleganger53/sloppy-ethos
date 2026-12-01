@@ -37,13 +37,13 @@ this document describes tooling and release procedures.
 - For an isolated headless or GUI run, use the examples in the
   [WebSimulator harness guide](../tools/sim/harness/README.md).
 
-## Desktop model editor development
+## Desktop model inspector development
 
-The Rust workspace in `model-editor/` provides the codec, CLI and
-Windows desktop application. From that directory, use `cargo run -p ethos-model-desktop`
-to launch the browser on Windows. The [desktop build guide](../model-editor/README.md)
+The Rust workspace in `model-inspector/` provides the codec, CLI and
+Windows desktop application. From that directory, use `cargo run -p ethos-model-inspector`
+to launch the inspector on Windows. The [desktop build guide](../model-inspector/README.md)
 lists the fixture tests, native UI smoke and independent Windows packaging command.
-The desktop release tag is `ethos-model-editor-v<VERSION>`.
+The desktop release tag is `ethos-model-inspector-v<VERSION>`.
 
 ## Configuring Simulator Path
 
