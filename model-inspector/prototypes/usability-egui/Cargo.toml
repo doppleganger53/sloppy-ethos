@@ -1,0 +1,17 @@
+[package]
+name = "inspector-usability-egui"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+# The research executable has its own lockfile and is excluded from release builds.
+[workspace]
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "default_fonts", "glow", "x11"] }
+ethos-model = { path = "../../crates/ethos-model" }
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+
+[profile.release]
+strip = "symbols"
