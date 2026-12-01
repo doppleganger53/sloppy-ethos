@@ -1,96 +1,16 @@
-"""Exercise the unpacked Windows GUI and compare its saved bytes with the packaged CLI."""
+"""Exercise packaged egui sensor management, protected settings and verified file exports on Windows."""
 
-import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import tempfile
-from time import monotonic, sleep
 from urllib.parse import unquote, urlsplit
 
-from pywinauto import Application
-from pywinauto import win32defines
-from pywinauto.findwindows import ElementNotFoundError
-from pywinauto.timings import TimeoutError as ControlTimeout
-from win32gui import ClientToScreen
+import win32gui
 
-
-def wait_for(read, accept, message, seconds=20):
-    deadline = monotonic() + seconds
-    value = None
-    while monotonic() < deadline:
-        try:
-            value = read()
-            if accept(value):
-                return value
-        except (ElementNotFoundError, RuntimeError):
-            pass
-        sleep(0.1)
-    raise AssertionError(f"{message}; last observation {value!r}")
-
-
-def rows(table):
-    return [
-        [table.get_item(row, col).text() for col in range(4)]
-        for row in range(table.item_count())
-    ]
-
-def select_section(tree, label):
-    item = tree.get_item([label])
-    # Send to the target HWND so the test never moves the system cursor.
-    assert tree.send_message(win32defines.TVM_SELECTITEM, win32defines.TVGN_CARET, item.elem)
-
-
-def close_editor(window):
-    window.wrapper_object().post_message(win32defines.WM_CLOSE)
-    window.wait_not("exists", timeout=10)
-
-
-def choose_file(app, window, button, dialog_title, filename):
-    window.child_window(title=button, class_name="Button").wrapper_object().post_message(0x00F5)  # BM_CLICK
-    select_file_dialog(app, dialog_title, filename)
-
-
-def select_file_dialog(app, dialog_title, filename):
-    dialog = app.window(title=dialog_title, class_name="#32770")
-    dialog.wait("visible", timeout=15)
-    try:
-        # Windows exposes the filename in either the classic cmb13 host or the
-        # DirectUI filename combo. Address/search edits are separate shell controls.
-        def filename_edits():
-            controls = []
-            for edit in dialog.descendants(class_name="Edit"):
-                parent = edit.parent()
-                if edit.control_id() == 1152 and parent.handle == dialog.handle and edit.is_visible():
-                    controls.append(edit)  # edt1 in the folder picker
-                    continue
-                host = parent.parent()
-                classic = (edit.control_id(),host.class_name(),host.control_id()) == (1148,"ComboBoxEx32",1148)
-                modern = (edit.control_id(),host.class_name()) == (1001,"FloatNotifySink")
-                if edit.is_visible() and parent.class_name()=="ComboBox" and (classic or modern):
-                    controls.append(edit)
-            return controls
-        edit = wait_for(filename_edits,lambda matches: len(matches)==1,"filename control")[0]
-        edit.set_edit_text(str(filename))
-        wait_for(edit.window_text, lambda text: text == str(filename), "filename control")
-        dialog.child_window(control_id=1,class_name="Button").wrapper_object().post_message(0x00F5)
-        dialog.wait_not("visible",timeout=15)
-    except (ControlTimeout, ElementNotFoundError, AssertionError) as exc:
-        raise AssertionError(f"{dialog_title} could not select {filename}. {window_state(app)}") from exc
-
-
-def window_state(app):
-    details = []
-    for window in app.windows(visible_only=True, enabled_only=False):
-        controls = [(c.class_name(), c.control_id(), c.is_enabled(), c.window_text()[:240])
-                    for c in window.descendants()
-                    if c.is_visible() and c.class_name() in {"Static", "Edit", "Button"}]
-        details.append((window.window_text(), controls))
-    return f"Visible windows and controls (class, id, enabled, text): {details!r}"
+from egui_smoke import COMPARE, OPEN, SAVE, launch, packaged_paths, select_file_dialog, wait
 
 
 def verify_bundled_evidence(package):
@@ -121,485 +41,395 @@ def verify_bundled_evidence(package):
             assert imported.is_relative_to(package) and imported.is_file(), f"Missing module for {script.name}: {relative}"
 
 
-def press_button(window, title):
-    button = window.child_window(title=title, class_name="Button")
-    button.wait("ready", timeout=10)
-    # Execute the native push-button action on its UI thread. Separate posted
-    # mouse-down/up messages can lose capture even after the button is enabled.
-    button.wrapper_object().send_message_timeout(win32defines.BM_CLICK, timeout=10)
-
-
-def exercise_mixed_diff(launch, cli, package, env):
-    before = package / "fixtures/mixed-telemetry-before.bin"
-    after = package / "fixtures/mixed-telemetry-after.bin"
-    expected = {
-        ("Bench DIY [slot 0].order", "0", "1", "moved"),
-        ("Bench DIY [slot 0].display_decimals", "1", "2", "changed"),
-        ("Bench current [slot 1].order", "1", "0", "moved"),
-    }
-    report = json.loads(subprocess.check_output([str(cli), "diff", str(before), str(after), "--json"], env=env))
-    assert {(d["path"], d["before"], d["after"], d["kind"]) for d in report["differences"]
-            if d["section"] == "Telemetry"} == expected
-    _, window = launch(before, after)
-    window.wait("visible", timeout=20)
-    table = window.child_window(class_name="SysListView32").wrapper_object()
-    search = min((e for e in window.descendants(class_name="Edit") if e.is_visible()),
-                 key=lambda e: e.rectangle().top)
-    search.set_edit_text("Bench")
-    displayed = wait_for(lambda: rows(table), lambda result: len(result) == 3, "mixed telemetry diff")
-    assert {(path, old, new, kind.lower()) for path, old, new, kind in displayed} == expected
-    close_editor(window)
-
-
-def select_setting(table, search, path):
-    search.set_edit_text(path)
-    displayed = wait_for(lambda: rows(table), lambda rs: any(r[0] == path for r in rs), path)
-    index = next(i for i, row in enumerate(displayed) if row[0] == path)
-    table.get_item(index).select()
-    return displayed[index]
-
-
-def assert_read_only(window, table, search, path):
-    row = select_setting(table, search, path)
-    assert row[3] == "Read only", row
-    assert not window.child_window(title="Stage change", class_name="Button", visible_only=False).is_visible(), path
-    return row[1]
-
-
-def exercise_wireless_inspection(launch, package):
-    _, window = launch(package / "fixtures/rf-xjt-failsafe-hold.bin")
-    window.wait("visible", timeout=20)
-    table = window.child_window(class_name="SysListView32").wrapper_object()
-    search = min((e for e in window.descendants(class_name="Edit") if e.is_visible()),
-                 key=lambda e: (e.rectangle().top, e.rectangle().left))
-    for path in ("rf.modules[1].protocol", "rf.modules[1].failsafe_mode"):
-        saved = assert_read_only(window, table, search, path)
-        if path.endswith(".failsafe_mode"):
-            assert saved == "Hold"
-    close_editor(window)
-
-
-def exercise_multirotor(launch, cli, package, scratch, env):
-    corpus = package / "fixtures"
-    source = corpus / "category-multi-before.bin"
-    app, window = launch(source)
-    window.wait("visible", timeout=20)
-    table = window.child_window(class_name="SysListView32").wrapper_object()
-    tree = window.child_window(class_name="SysTreeView32").wrapper_object()
-    search = min((e for e in window.descendants(class_name="Edit") if e.is_visible()),
-                 key=lambda e: (e.rectangle().top, e.rectangle().left))
-    wait_for(lambda: [c.window_text() for c in window.descendants(class_name="Static")],
-             lambda labels: any("category-multi-before.bin (Multirotor)" in text for text in labels),
-             "opened airframe category")
-    assert_read_only(window, table, search, "model.name")
-    select_section(tree, "Telemetry IDs")
-    _, _, application = sorted((e for e in window.descendants(class_name="Edit") if e.is_visible()),
-                               key=lambda e: (e.rectangle().top, e.rectangle().left))
-    sensor_rows = wait_for(lambda: rows(table), lambda rs: len(rs) == 4, "multirotor telemetry")
-    assert all(r[1:3] == ["03", "6803"] for r in sensor_rows)
-    for slot in range(4):
-        table.get_item(slot).select()
-        wait_for(application.window_text, lambda value: value == "6803", "multirotor application ID")
-        application.set_edit_text("6802")
-        window.child_window(title="Stage change", class_name="Button").click()
-        if slot in (0, 3):
-            window.child_window(title="Preview edits", class_name="Button").click()
-            wait_for(lambda: rows(table), lambda rs: len(rs) == slot + 1, "selected ID changes")
-            output = scratch / f"multirotor-{slot + 1}.bin"
-            choose_file(app, window, "Save copy…", "Save repaired model as a new file", output)
-            wait_for(output.exists, bool, "multirotor export")
-            if slot == 0:
-                cli_copy = scratch / "multirotor-cli-one.bin"
-                subprocess.run([str(cli), "repair", str(source), "--output", str(cli_copy), "--set", "0:-:6802"],
-                               check=True, cwd=scratch, env=env, stdout=subprocess.DEVNULL)
-                assert output.read_bytes() == cli_copy.read_bytes()
-                decoded = json.loads(subprocess.check_output([str(cli), "inspect", str(output), "--json"], env=env))
-                assert [s["application_id"] for s in decoded["sensors"]] == [0x6802, 0x6803, 0x6803, 0x6803]
-                select_section(tree, "Telemetry IDs")
-            else:
-                assert output.read_bytes() == (corpus / "category-multi-after.bin").read_bytes()
-    close_editor(window)
-
-
-def open_dependencies(app, window, table, index):
-    point = table.get_item(index).rectangle(area="text").mid_point()
-    coords = point.x | (point.y << 16)
-    table.post_message(win32defines.WM_RBUTTONDOWN, 2, coords)
-    table.post_message(win32defines.WM_RBUTTONUP, 0, coords)
-    wait_for(lambda: [w.class_name() for w in app.windows()],
-             lambda classes: "#32768" in classes, "Dependencies context menu")
-    window.wrapper_object().post_message(win32defines.WM_KEYDOWN, ord("D"), 0)
-    dialog = app.window(title="Dependencies", visible_only=False)
-    dialog.wait("visible", timeout=10)
-    return dialog
-
-
-def exercise_sensor_management(launch, cli, package, scratch, env, runtime):
-    source = package / "fixtures" / "layout-references.bin"
-    original = source.read_bytes()
-    orig_decoded = json.loads(subprocess.check_output(
-        [str(cli), "inspect", str(source), "--json"], cwd=scratch, env=env))
-    orig_by_path = {row["path"]: row["value"] for row in orig_decoded["fields"]}
-    app, window = launch(source)
-    window.wait("visible", timeout=20)
-    table = window.child_window(class_name="SysListView32").wrapper_object()
-    search = min((e for e in window.descendants(class_name="Edit") if e.is_visible()),
-                 key=lambda e: (e.rectangle().top, e.rectangle().left))
-    select_setting(table, search, "timers[0].start_condition")
-    dialog = open_dependencies(app, window, table, 0)
-    graph = dialog.child_window(class_name="SysTreeView32").wrapper_object()
-    root = ["Ref timer (timers[0])"]
-    assert [node.text() for node in graph.get_item(root).children()] == ["Repeated (telemetry.sensors[1])"]
-    press_button(dialog, "Referenced by")
-    assert [node.text() for node in graph.get_item(root).children()] == ["screens[0].widgets[1]"]
-    press_button(dialog, "Close")
-
-    tree = window.child_window(class_name="SysTreeView32").wrapper_object()
-    table = window.child_window(class_name="SysListView32").wrapper_object()
-    select_section(tree, "Telemetry IDs")
-    assert table.item_count() == 2
-    dialog = open_dependencies(app, window, table, 1)
-    graph = dialog.child_window(class_name="SysTreeView32").wrapper_object()
-    assert graph.get_item(["Repeated (telemetry.sensors[1])"]).children() == []
-    press_button(dialog, "Referenced by")
-    timer = graph.get_item(["Repeated (telemetry.sensors[1])", "Ref timer (timers[0])"])
-    timer.expand()
-    wait_for(lambda: [node.text() for node in timer.children()],
-             lambda children: "screens[0].widgets[1]" in children, "indirect dependency")
-    press_button(dialog, "Close")
-
-    press_button(window, "Add sensor…")
-    form = app.window(title="Edit new S.Port sensor", visible_only=False)
-    form.wait("visible", timeout=10)
-    entries = sorted(form.descendants(class_name="Edit"), key=lambda entry: entry.rectangle().top)
-    assert len(entries) == 7 and all(not entry.window_text() for entry in entries)
-    for entry, value in zip(entries, ["Bench new", "0", "1", "0", "0", "05", "6803"]):
-        entry.set_edit_text(value)
-    press_button(form, "Stage sensor")
-    form.wait_not("visible", timeout=10)
-    assert table.item_count() == 3
-
-    table.get_item(2).select()
-    press_button(window, "Copy")
-    press_button(window, "Paste")
-    assert table.item_count() == 4
-    table.get_item(3).select()
-    editors = sorted((e for e in window.descendants(class_name="Edit") if e.is_visible()),
-                     key=lambda e: (e.rectangle().top, e.rectangle().left))
-    editors[1].set_edit_text("06")
-    press_button(window, "Stage change")
-    table.get_item(3).select()
-    assert not window.child_window(title="Edit sensor…", class_name="Button").is_enabled()
-    sensor_rows = [(row[0].removesuffix(" • staged"), row[1]) for row in rows(table)[2:]]
-    assert sensor_rows == [("Bench new [2]", "05"), ("Bench new [3]", "06")], sensor_rows
-
-    table.get_item(3).deselect()
-    table.get_item(2).select()
-    editors[1].set_edit_text("06")
-    press_button(window, "Stage change")
-
-    press_button(window, "Add sensor…")
-    form.wait("visible", timeout=10)
-    press_button(form, "Cancel")
-    press_button(window, "Preview edits")
-    assert any("Missing: Name" in row[2] and "Physical ID" in row[2] for row in rows(table))
-    select_section(tree, "Telemetry IDs")
-    for index in [1, 3, 4]:
-        table.get_item(index).select()
-    press_button(window, "Delete selected…")
-    deletion = app.window(title="Delete telemetry sensors", visible_only=False)
-    deletion.wait("visible", timeout=10)
-    preview = deletion.child_window(class_name="Edit")
-    apply = deletion.child_window(title="Stage deletion", class_name="Button")
-    cancel = deletion.child_window(title="Cancel", class_name="Button")
-    dialog = deletion.wrapper_object()
-    assert dialog.has_style(win32defines.WS_THICKFRAME)
-    def check_footer():
-        client = dialog.client_rect()
-        right, bottom = ClientToScreen(dialog.handle, (client.right, client.bottom))
-        for button in [apply, cancel]:
-            rect = button.rectangle()
-            assert rect.right < right and rect.bottom < bottom, rect
-
-    check_footer()
-    footer_y = apply.rectangle().top
-    bounds = dialog.rectangle()
-    dialog.move_window(width=bounds.width() + 60, height=bounds.height() + 60, repaint=True)
-    wait_for(lambda: apply.rectangle().top, lambda y: y > footer_y, "resized delete footer")
-    check_footer()
-    assert "timers[0] references telemetry.sensors[1]" in preview.window_text()
-    assert "duplicate S.Port key" not in preview.window_text()
-    assert not apply.is_enabled()
-    press_button(deletion, "Allow dependency warnings")
-    assert apply.is_enabled()
-    press_button(deletion, "Allow dependency warnings")
-    assert not apply.is_enabled()
-    press_button(deletion, "Cascade delete")
-    wait_for(preview.window_text, lambda text: all(item in text for item in (
-        "Will remove 5 object(s)", "screens[0].widgets[1]", "timers[0]", "Bench new", "draft"
-    )), "cascade preview")
-    press_button(deletion, "Stage deletion")
-    deletion.wait_not("visible", timeout=10)
-    press_button(window, "Preview edits")
-    output = scratch / "sensor-management.bin"
-    choose_file(app, window, "Save copy…", "Save repaired model as a new file", output)
-    wait_for(output.exists, bool, "sensor management export")
-    reopened = json.loads(subprocess.check_output(
-        [str(cli), "inspect", str(output), "--json"], cwd=scratch, env=env))
-    assert [(s["name"], s["physical_id"]) for s in reopened["sensors"]] == [("Repeated", 3), ("Bench new", 6)]
-    by_path = {row["path"]: row["value"] for row in reopened["fields"]}
-    assert by_path["screens[0].widgets[1].key"] == "None"
-    assert by_path["screens[0].widgets[2].source"] == "Timer 0"
-    assert by_path["screens[0].widgets[3].source"] == "Timer 1"
-    assert by_path["timers.count"] == "2"
-    assert [by_path[f"timers[{slot}].name"] for slot in range(2)] == [
-        orig_by_path["timers[1].name"],
-        orig_by_path["timers[2].name"],
-    ]
-    assert source.read_bytes() == original
-    if runtime:
-        readback = scratch / "sensor-management-readback.bin"
-        report = json.loads(subprocess.check_output([
-            "node", str(package / "simulator/validate.cjs"), str(runtime), str(output),
-            "--readback", str(readback),
-        ]))
-        assert report["status"] == "ok" and report["resultFormat"] == "0.1.37", report
-        native = json.loads(subprocess.check_output([str(cli), "inspect", str(readback), "--json"], env=env))
-        assert native["sensors"] == reopened["sensors"], report
-        native_fields = {row["path"]: row["value"] for row in native["fields"]}
-        for field in ("timers.count", "timers[0].name", "timers[1].name", "screens[0].widgets[1].key",
-                      "screens[0].widgets[2].source", "screens[0].widgets[3].source"):
-            assert native_fields[field] == by_path[field], report
-    close_editor(window)
-
-
-def exercise_bulk_telemetry(launch, cli, package, scratch, env):
-    source = package / "fixtures" / "xact-matrix.bin"
-    app, window = launch(source)
-    window.wait("visible", timeout=15)
-    table = window.child_window(class_name="SysListView32").wrapper_object()
-    tree = window.child_window(class_name="SysTreeView32").wrapper_object()
-    select_section(tree, "Telemetry IDs")
-    search, physical, application = sorted(window.descendants(class_name="Edit"),
-        key=lambda e: (e.rectangle().top, e.rectangle().left))
-    for index in (0, 6):
-        table.get_item(index).select()
-    stage = window.child_window(title="Stage change", class_name="Button")
-    copy = window.child_window(title="Copy", class_name="Button")
-    assert not stage.is_enabled() and not copy.is_enabled()
-
-    search.set_edit_text("6800")
-    # The fixture names carry their original IDs, so the filtered rows remain visible after staging.
-    wait_for(table.item_count, lambda n: n == 6, "filter XACT group")
-    for index in range(6):
-        table.get_item(index).select()
-    assert stage.is_enabled() and copy.is_enabled()
-    physical.set_edit_text("04")
-    application.set_edit_text("680F")
-    press_button(window, "Stage change")
-    assert all(row[1:3] == ["04", "680F"] for row in rows(table))
-    press_button(window, "Undo staged")
-    assert all(row[1:3] == ["03", "6800"] for row in rows(table))
-    press_button(window, "Copy")
-    press_button(window, "Paste")
-    paste = app.window(title="Paste telemetry sensors", visible_only=False)
-    paste.wait("visible", timeout=10)
-    entries = sorted(paste.descendants(class_name="Edit"), key=lambda e: e.rectangle().top)
-    assert [e.window_text() for e in entries] == ["03", "6800"]
-    press_button(paste, "Cancel")
-    paste.wait_not("visible", timeout=10)
-    assert table.item_count() == 6
-    press_button(window, "Paste")
-    entries[0].set_edit_text("04")
-    entries[1].set_edit_text("6810")
-    press_button(paste, "Paste group")
-    assert paste.is_visible() and table.item_count() == 6
-    entries[1].set_edit_text("680F")
-    press_button(paste, "Paste group")
-    paste.wait_not("visible", timeout=10)
-    assert table.get_selected_count() == 6
-    press_button(window, "Preview edits")
-    output = scratch / "bulk-xact.bin"
-    choose_file(app, window, "Save copy…", "Save repaired model as a new file", output)
-    wait_for(output.exists, bool, "bulk XACT export")
-    def inspect(path):
-        return json.loads(subprocess.check_output([str(cli), "inspect", str(path), "--json"], env=env))
-    original, result = inspect(source), inspect(output)
-    assert len(result["sensors"]) == 102
-    identity = ("name", "module", "band", "routing", "sub_id", "physical_id", "application_id")
-    assert [[row[k] for k in identity] for row in result["sensors"][:96]] == [
-        [row[k] for k in identity] for row in original["sensors"]
-    ]
-    for old, copy in zip(result["sensors"][:6], result["sensors"][96:]):
-        assert [copy[k] for k in identity] == [old[k] for k in identity[:-2]] + [4, 0x680F]
-        raw = output.read_bytes()
-        assert raw[old["range"]["start"] + 8:old["range"]["end"]] == raw[copy["range"]["start"] + 8:copy["range"]["end"]]
-    close_editor(window)
-
-
-def run_smoke(package, fixtures, runtime=None):
-    verify_bundled_evidence(package)
-    gui = package / "ethos-model-inspector.exe"
-    cli = package / "ethos-model.exe"
+def check_build_paths(gui, cli):
     for program in (gui, cli):
         image = program.read_bytes().lower()
         # GNU import symbols can spell an absolute path with underscores.
         for home in (str(Path.home()), Path.home().as_posix(), re.sub(r"[^\w]", "_", str(Path.home()))):
             for encoding in ("utf-8", "utf-16-le"):
                 assert home.lower().encode(encoding) not in image, f"{program.name} embeds the build account's home"
-    before = fixtures / "throttle-before.bin"
-    after = fixtures / "throttle-after.bin"
-    originals = before.read_bytes(), after.read_bytes()
-    system = os.environ["SystemRoot"]
-    # The shipped executables have only standard Windows DLLs available. Node, Cargo
-    # and the simulator are deliberately outside PATH for both desktop and CLI.
-    env = {**os.environ, "PATH": os.pathsep.join((str(Path(system) / "System32"), system))}
-    with tempfile.TemporaryDirectory(prefix="ethos-editor-smoke-") as temp:
-        scratch = Path(temp)
-        apps = []
 
-        def launch(*paths, with_node=False):
-            launch_env = env
-            if with_node:
-                node = shutil.which("node")
-                if not node:
-                    raise RuntimeError("The optional firmware check requires Node.js.")
-                launch_env = {**env, "PATH": os.pathsep.join((str(Path(node).parent),env["PATH"]))}
-            process = subprocess.Popen([str(gui), "--advanced", *map(str, paths)], cwd=scratch, env=launch_env)
-            apps.append(process)
-            app = Application(backend="win32").connect(process=process.pid, timeout=20)
-            return app, app.window(title="ETHOS Model Inspector", class_name_re="(?!#32770).*")
+def inspect(cli, path, env):
+    return json.loads(subprocess.check_output([cli, "inspect", path, "--json"], env=env))
 
-        try:
-            # Check the same two unpacked files through the shared codec before UI
-            # automation so a bad copy or runtime dependency fails at its source.
-            for source in (before, after):
-                subprocess.run([str(cli), "inspect", str(source)], check=True, cwd=scratch,
-                               env=env, stdout=subprocess.DEVNULL)
-            app, window = launch()
-            window.wait("visible", timeout=25)
-            table = window.child_window(class_name="SysListView32").wrapper_object()
-            tree = window.child_window(class_name="SysTreeView32").wrapper_object()
-            choose_file(app, window, "Open current…", "Choose the current model", after)
-            try:
-                wait_for(lambda: rows(table), bool, "current model browser")
-            except AssertionError as exc:
-                raise AssertionError(f"{exc}. {window_state(app)}") from exc
-            groups = [item.text() for item in tree.get_item(["Model settings"]).children()]
-            radio_groups = ["Edit model", "Flight modes", "Mixes", "Channels", "Timers", "Trims", "RF system", "Telemetry"]
-            assert groups[:len(radio_groups)] == radio_groups, groups
-            choose_file(app, window, "Compare backup…", "Choose the earlier backup to compare", before)
-            differences = wait_for(lambda: rows(table), lambda rs: len(rs) > 0, "missing decoded diff")
-            transitions = [r for r in differences if r[1].upper().removeprefix("0X") == "6803"
-                           and r[2].upper().removeprefix("0X") == "6802"]
-            assert len(transitions) == 4, differences
-            select_section(tree, "Telemetry IDs")
-            inputs = sorted(window.descendants(class_name="Edit"), key=lambda e: (e.rectangle().top, e.rectangle().left))
-            search, physical, application = inputs
-            search.set_edit_text("6802")
-            sensor_rows = wait_for(lambda: rows(table), lambda rs: len(rs) == 4, "ID filter")
-            row = sensor_rows[0]
-            slot = int(re.search(r"\[(\d+)\]", row[0]).group(1))
-            assert row[1:3] == ["03", "6802"], row
-            table.get_item(0).select()
-            wait_for(lambda: application.window_text(), lambda s: s == "6802", "select sensor")
-            assert physical.window_text() == "03"
-            application.set_edit_text("6803")
-            window.child_window(title="Stage change", class_name="Button").click()
-            window.child_window(title="Preview edits", class_name="Button").click()
-            wait_for(lambda: rows(table), lambda rs: len(rs) == 1 and rs[0][1:3] == ["6802", "6803"], "staged preview")
-            output = scratch / "desktop-repair.bin"
-            choose_file(app, window, "Save copy…", "Save repaired model as a new file", output)
-            wait_for(lambda: output.is_file() and output.stat().st_size, lambda n: n == len(originals[1]), "GUI export")
-            other = scratch / "cli-repair.bin"
-            subprocess.run([str(cli), "repair", str(after), "--output", str(other), "--set", f"{slot}:-:6803"],
-                           check=True, cwd=scratch, env=env)
-            assert output.read_bytes() == other.read_bytes(), "GUI and CLI repair outputs differ"
-            assert (before.read_bytes(), after.read_bytes()) == originals
-            subprocess.run([str(cli), "inspect", str(output)], check=True, cwd=scratch, env=env, stdout=subprocess.DEVNULL)
-            assert subprocess.run([str(cli), "preview", str(after), "--field", "model.name=Bench model"],
-                                  cwd=scratch, env=env, capture_output=True).returncode != 0
-            close_editor(window)
 
-            variants = fixtures / "sensor-variants.bin"
-            mixed_app, mixed_window = launch(variants)
-            mixed_window.wait("visible", timeout=20)
-            mixed_tree = mixed_window.child_window(class_name="SysTreeView32").wrapper_object()
-            mixed_table = mixed_window.child_window(class_name="SysListView32").wrapper_object()
-            select_section(mixed_tree, "Telemetry IDs")
-            mixed_table.get_item(0).select()
-            mixed_inputs = sorted(mixed_window.descendants(class_name="Edit"),
-                                  key=lambda e: (e.rectangle().top, e.rectangle().left))
-            _, editable_physical, locked_application = mixed_inputs
-            assert editable_physical.is_enabled()
-            assert not locked_application.is_enabled() and locked_application.window_text() == "F108"
-            editable_physical.set_edit_text("04")
-            mixed_window.child_window(title="Stage change", class_name="Button").click()
-            mixed_window.child_window(title="Preview edits", class_name="Button").click()
-            assert [r[1:3] for r in rows(mixed_table)] == [["03", "04"]]
-            physical_copy = scratch / "physical-only.bin"
-            choose_file(mixed_app,mixed_window,"Save copy…","Save repaired model as a new file",physical_copy)
-            wait_for(physical_copy.exists,bool,"mixed-capability export")
-            physical_cli = scratch / "physical-cli.bin"
-            subprocess.run([str(cli), "repair", str(variants), "--output", str(physical_cli), "--set", "0:04:-"],
-                           check=True, cwd=scratch, env=env)
-            assert physical_copy.read_bytes() == physical_cli.read_bytes()
-            close_editor(mixed_window)
+def open_current(gui, path):
+    gui.shortcut_dialog("^o", OPEN, path)
+    gui.shown(path.name)
 
-            exercise_sensor_management(launch, cli, package, scratch, env, runtime)
-            exercise_bulk_telemetry(launch, cli, package, scratch, env)
-            exercise_mixed_diff(launch, cli, package, env)
-            exercise_multirotor(launch, cli, package, scratch, env)
-            exercise_wireless_inspection(launch, package)
 
-            if runtime:
-                firmware_app, firmware_window = launch(before, after, with_node=True)
-                firmware_window.wait("visible", timeout=20)
-                firmware_tree = firmware_window.child_window(class_name="SysTreeView32").wrapper_object()
-                firmware_table = firmware_window.child_window(class_name="SysListView32").wrapper_object()
-                select_section(firmware_tree, "Telemetry IDs")
-                firmware_table.get_item(0).select()
-                firmware_edits = sorted(firmware_window.descendants(class_name="Edit"),
-                                        key=lambda e: (e.rectangle().top, e.rectangle().left))
-                firmware_edits[2].set_edit_text("6803")
-                firmware_window.child_window(title="Stage change", class_name="Button").click()
-                firmware_window.child_window(title="Preview edits", class_name="Button").click()
-                saved = scratch / "firmware-copy.bin"
-                choose_file(firmware_app,firmware_window,"Save copy…","Save repaired model as a new file",saved)
-                wait_for(saved.exists,bool,"firmware input export")
-                expected = saved.read_bytes()
-                choose_file(firmware_app,firmware_window,"Validate in ETHOS…",
-                            "Choose the extracted X20 Pro AW FCC simulator",runtime)
-                report = firmware_app.window(title="ETHOS validation", class_name="#32770")
-                report.wait("visible", timeout=60)
-                report_text = " ".join(x.window_text() for x in report.descendants(class_name="Static"))
-                assert "0.1.37" in report_text and ("ok" in report_text or "converted" in report_text), report_text
-                assert saved.read_bytes() == expected
-                print("Packaged GUI optional firmware report:",report_text.splitlines()[2:5])
+def enabled(gui, name):
+    node = gui.find(name, control_type=gui.ui.UIA_dll.UIA_ButtonControlTypeId)
+    return bool(node and node.CurrentIsEnabled)
 
-            bad = bytearray(originals[1])
-            bad[5:8] = bytes([99, 1, 37])
-            unsupported = scratch / "unsupported.bin"
-            unsupported.write_bytes(bad)
-            bad_app, _ = launch(unsupported)
-            error = bad_app.window(title="ETHOS Model Inspector", class_name="#32770")
-            error.wait("visible", timeout=15)
-            error_text = " ".join(x.window_text() for x in error.descendants(class_name="Static")).lower()
-            assert "format" in error_text or "version" in error_text, error_text
-            print("Packaged Windows UI passed native dialogs, mixed diff, plane and multirotor ID repairs, "
-                  "sensor management and cascade deletion, read-only model settings controls, "
-                  "CLI/firmware byte agreement and unsupported-format reporting.")
-        finally:
-            for process in apps:
-                if process.poll() is None:
-                    process.kill()
-                process.wait(timeout=10)
+
+def edit(gui, name):
+    return wait(lambda: gui.find(name, control_type=gui.ui.UIA_dll.UIA_EditControlTypeId), f"{name!r} edit")
+
+
+def value(gui, node):
+    return node.GetCurrentPropertyValue(gui.ui.UIA_dll.UIA_ValueValuePropertyId)
+
+
+def sensor(gui, slot):
+    label = re.compile(rf"^Sensor: .*?\[{slot}\](?: • staged)?, Physical ID:")
+    return wait(lambda: next((n for n in gui.names() if n and label.search(n)), None), f"sensor slot {slot}")
+
+
+def clear_selection(gui):
+    if enabled(gui, "Clear selection"):
+        gui.press("Clear selection")
+
+
+def choose_sensors(gui, *slots):
+    clear_selection(gui)
+    for slot in slots:
+        gui.press(sensor(gui, slot), "{SPACE}")
+
+
+def save(gui, output):
+    gui.press("Save copy…")
+    select_file_dialog(gui.win32, SAVE, output)
+    gui.containing("Verified copy saved", output.name)
+
+
+def read_only_field(gui, path):
+    gui.set_text("Filter", path)
+    row = gui.containing(f"Field: {path},", "Access: Read only")
+    gui.press(row)
+    assert not enabled(gui, "Stage change"), path
+    return row
+
+
+def compare_and_read_only(gui, cli, package, env):
+    corpus = package / "fixtures"
+    earlier, current = (corpus / f"mixed-telemetry-{side}.bin" for side in ("before", "after"))
+    open_current(gui, current)
+    gui.shortcut_dialog("^b", COMPARE, earlier)
+    gui.set_text("Filter", "Bench")
+    gui.shown("3 rows")
+    expected = {
+        ("Bench DIY [slot 0].order", "0", "1", "moved"),
+        ("Bench DIY [slot 0].display_decimals", "1", "2", "changed"),
+        ("Bench current [slot 1].order", "1", "0", "moved"),
+    }
+    differences = json.loads(subprocess.check_output([cli, "diff", earlier, current, "--json"], env=env))
+    assert {(r["path"], r["before"], r["after"], r["kind"]) for r in differences["differences"]
+            if r["section"] == "Telemetry"} == expected
+    for field, old, new, kind in expected:
+        gui.shown(f"Field: {field}, Earlier backup: {old}, Current model: {new}, Change: {kind.title()}")
+
+    source = corpus / "rf-xjt-failsafe-hold.bin"
+    open_current(gui, source)
+    section = next((name for name in ("Section", "All sections") if gui.find(name, focusable=True)), None)
+    assert section, [name for name in gui.names() if name and "section" in name.lower()]
+    gui.press(section)
+    menu_order = ["Edit model", "Flight modes", "Mixes", "Channels", "Timers", "Trims", "RF system", "Telemetry"]
+    gui.shown("Flight modes")
+    menu = gui.names()
+    assert [name for name in menu if name in menu_order][:len(menu_order)] == menu_order
+    gui.keys("{ESC}")
+    for path in ("rf.modules[1].protocol", "rf.modules[1].failsafe_mode"):
+        row = read_only_field(gui, path)
+    assert "Stored value: Hold," in row
+    gui.press("Inspect bytes")
+    field = next(r for r in inspect(cli, source, env)["fields"] if r["path"] == path)
+    start, end = field["range"]["start"], field["range"]["end"]
+    raw = source.read_bytes()[start:end]
+    gui.containing(f"File offset: {start:08X}", f"Hex bytes: {raw.hex(' ').upper()}")
+    assert not enabled(gui, "Stage change")
+    print("Mixed telemetry, read-only RF fields and source bytes passed.", flush=True)
+
+
+def multirotor_and_restricted(gui, cli, package, scratch, env):
+    source = package / "fixtures/category-multi-before.bin"
+    open_current(gui, source)
+    read_only_field(gui, "model.name")
+    assert "Stored value: Multirotor," in read_only_field(gui, "model.type")
+    gui.press("Telemetry IDs")
+    gui.shown("4 rows")
+    for slot in range(4):
+        row = sensor(gui, slot)
+        assert "Physical ID: 03, Application ID: 6803" in row
+        gui.press(row)
+        gui.set_text("Application ID (hex)", "6802")
+        gui.press("Stage change")
+        if slot in (0, 3):
+            gui.press("Preview edits")
+            gui.shown("1 row" if slot == 0 else "4 rows")
+            output = scratch / f"multirotor-{slot + 1}.bin"
+            save(gui, output)
+            if slot == 0:
+                expected = scratch / "multirotor-cli.bin"
+                subprocess.run([cli, "repair", source, "--output", expected, "--set", "0:-:6802"],
+                               check=True, env=env, stdout=subprocess.DEVNULL)
+                assert output.read_bytes() == expected.read_bytes()
+                assert [s["application_id"] for s in inspect(cli, output, env)["sensors"]] == [0x6802] + [0x6803] * 3
+                gui.press("Telemetry IDs")
+            else:
+                assert output.read_bytes() == (package / "fixtures/category-multi-after.bin").read_bytes()
+
+    source = package / "examples/sensor-variants.bin"
+    open_current(gui, source)
+    gui.press("Telemetry IDs")
+    gui.press(sensor(gui, 0))
+    assert edit(gui, "Physical ID (hex)").CurrentIsEnabled
+    locked = edit(gui, "Application ID (hex)")
+    assert not locked.CurrentIsEnabled and value(gui, locked) == "F108"
+    gui.set_text("Physical ID (hex)", "04")
+    gui.press("Stage change")
+    gui.press("Preview edits")
+    gui.shown("1 row")
+    gui.containing("/ Physical ID,", "Current: 03, Proposed: 04, Slot: 0")
+    output = scratch / "physical-only.bin"
+    save(gui, output)
+    expected = scratch / "physical-only-cli.bin"
+    subprocess.run([cli, "repair", source, "--output", expected, "--set", "0:04:-"],
+                   check=True, env=env, stdout=subprocess.DEVNULL)
+    assert output.read_bytes() == expected.read_bytes()
+    print("Multirotor and restricted-ID exports matched the firmware fixture and CLI.", flush=True)
+
+
+DRAFT_FIELDS = ("Name", "Module", "Band", "Routing", "Sub-ID", "Physical ID (hex)", "Application ID (hex)")
+
+
+def check_draft(gui):
+    gui.press("Add sensor…")
+    gui.shown("New S.Port sensor")
+    assert all(value(gui, edit(gui, name)) == "" for name in DRAFT_FIELDS)
+    gui.press("Cancel")
+    gui.shown(sensor(gui, 1))
+    assert not any(n and "Sensor: New sensor," in n for n in gui.names())
+    gui.press("Add sensor…")
+    gui.shown("New S.Port sensor")
+    gui.set_text("Name", "Bench new")
+    gui.press("Stage sensor")
+    gui.press("Preview edits")
+    gui.containing("Missing:", "Module", "Physical ID", "Application ID")
+    assert not enabled(gui, "Save copy…")
+    gui.press("Manage sensors")
+    clear_selection(gui)
+    draft = gui.containing("Sensor: Bench new,", "Incomplete")
+    gui.press(draft, "{SPACE}")
+    gui.press("Edit draft…")
+    gui.shown("Edit sensor draft")
+    assert value(gui, edit(gui, "Name")) == "Bench new"
+    for name, entry in zip(DRAFT_FIELDS[1:], ("0", "1", "0", "0", "05", "6803")):
+        gui.set_text(name, entry)
+    gui.press("Stage sensor")
+    gui.shown(sensor(gui, 2))
+
+
+def confirm_warning(gui, yes):
+    dialog = gui.win32.window(title="Save with telemetry warnings?", class_name="#32770")
+    dialog.wait("visible", timeout=15)
+    content = " ".join(c.window_text() for c in dialog.descendants() if c.class_name() == "Static")
+    assert "uplicate" in content, content
+    dialog.child_window(control_id=6 if yes else 7, class_name="Button").wrapper_object().post_message(0x00F5)
+    dialog.wait_not("visible", timeout=15)
+
+
+def duplicate_copy(gui, cli, scratch, env):
+    choose_sensors(gui, 2)
+    gui.press("Copy selected")
+    gui.press("Paste sensors")
+    gui.shown(sensor(gui, 3))
+    gui.press("Preview edits")
+    gui.press("Save copy…")
+    confirm_warning(gui, False)
+    assert not gui.win32.window(title=SAVE, class_name="#32770").exists(timeout=0.2)
+    gui.press("Save copy…")
+    confirm_warning(gui, True)
+    duplicate = scratch / "duplicate-accepted.bin"
+    select_file_dialog(gui.win32, SAVE, duplicate)
+    gui.containing("Verified copy saved", duplicate.name)
+    decoded = inspect(cli, duplicate, env)
+    assert [s["name"] for s in decoded["sensors"][2:]] == ["Bench new", "Bench new"]
+    assert decoded["sensors"][2]["physical_id"] == decoded["sensors"][3]["physical_id"] == 5
+    gui.press("Manage sensors")
+
+
+def resize_check(gui, expected):
+    # The modal footer should remain in the client when the laptop window shrinks.
+    for name in ("Stage deletion", "Cancel"):
+        node = gui.shown(name)
+        bounds = node.CurrentBoundingRectangle
+        origin = win32gui.ClientToScreen(gui.hwnd, (0, 0))
+        client = win32gui.GetClientRect(gui.hwnd)
+        assert origin[0] <= bounds.left < bounds.right <= origin[0] + client[2], name
+        assert origin[1] <= bounds.top < bounds.bottom <= origin[1] + client[3], name
+    assert enabled(gui, "Stage deletion") == expected
+
+
+def sensor_management(gui, cli, package, scratch, env, runtime, evidence):
+    source = package / "fixtures/layout-references.bin"
+    original = source.read_bytes()
+    orig_fields = {r["path"]: r["value"] for r in inspect(cli, source, env)["fields"]}
+    open_current(gui, source)
+    read_only_field(gui, "timers[0].start_condition")
+    gui.press("Dependencies")
+    gui.shown("Repeated (telemetry.sensors[1])")
+    gui.press("Referenced by")
+    gui.shown("screens[0].widgets[1]")
+    gui.press("Close")
+    gui.press("Manage sensors")
+    check_draft(gui)
+    duplicate_copy(gui, cli, scratch, env)
+    for slot in (3, 2):
+        choose_sensors(gui, slot)
+        gui.set_text("Physical ID (hex)", "06")
+        gui.press("Stage IDs")
+        gui.containing(f"Bench new [{slot}]", "Physical ID: 06")
+    assert not enabled(gui, "Edit draft…")
+    gui.press("Add sensor…")
+    gui.shown("New S.Port sensor")
+    gui.press("Stage sensor")
+    gui.press("Preview edits")
+    gui.containing("Missing: Name", "Physical ID")
+    gui.press("Manage sensors")
+    choose_sensors(gui, 1, 3)
+    gui.press(gui.containing("Sensor: New sensor,", "Incomplete"), "{SPACE}")
+    gui.press("Delete selected…")
+    gui.shown("Review sensor deletion")
+    gui.containing("timers[0] references telemetry.sensors[1]")
+    assert not any(n and "duplicate S.Port key" in n for n in gui.names())
+    wait(lambda: gui.api.GetFocusedElement().CurrentName == "Cancel", "safe default when deleting")
+    gui.capture(evidence, "egui-advanced-delete-warning.png")
+    resize_check(gui, False)
+    gui.keys("{ESC}")
+    wait(lambda: not gui.find("Review sensor deletion"), "Escape cancels deletion")
+    gui.shown("3 selected")
+    gui.press("Delete selected…")
+    gui.shown("Review sensor deletion")
+    gui.press("Allow dependency warnings", "{SPACE}")
+    wait(lambda: enabled(gui, "Stage deletion"), "warning approval enables staging")
+    gui.press("Allow dependency warnings", "{SPACE}")
+    wait(lambda: not enabled(gui, "Stage deletion"), "cleared approval blocks staging")
+    gui.press("Cascade delete", "{SPACE}")
+    for group in ("Selected sensors (2)", "Selected drafts (1)", "Direct dependents to remove (1)",
+                  "Indirect dependents to remove (1)"):
+        gui.shown(group)
+    gui.shown("screens[0].widgets[1]")
+    gui.shown("Ref timer (timers[0])")
+    previous = win32gui.GetWindowRect(gui.hwnd)
+    win32gui.MoveWindow(gui.hwnd, previous[0], previous[1], 900, 670, True)
+    resize_check(gui, True)
+    gui.capture(evidence, "egui-advanced-cascade.png")
+    gui.press("Stage deletion")
+    win32gui.MoveWindow(gui.hwnd, *previous[:2], previous[2] - previous[0], previous[3] - previous[1], True)
+    gui.press("Preview edits")
+    output = scratch / "sensor-management.bin"
+    save(gui, output)
+    result = inspect(cli, output, env)
+    assert [(s["name"], s["physical_id"]) for s in result["sensors"]] == [("Repeated", 3), ("Bench new", 6)]
+    fields = {r["path"]: r["value"] for r in result["fields"]}
+    assert fields["screens[0].widgets[1].key"] == "None"
+    assert fields["screens[0].widgets[2].source"] == "Timer 0" and fields["screens[0].widgets[3].source"] == "Timer 1"
+    assert fields["timers.count"] == "2"
+    assert [fields[f"timers[{i}].name"] for i in range(2)] == [orig_fields[f"timers[{i}].name"] for i in (1, 2)]
+    assert source.read_bytes() == original
+    if runtime:
+        readback = scratch / "cascade-readback.bin"
+        report = json.loads(subprocess.check_output(["node", package / "simulator/validate.cjs", runtime, output,
+                                                     "--readback", readback], env=env))
+        assert report["status"] == "ok" and report["resultFormat"] == "0.1.37", report
+        checked = inspect(cli, readback, env)
+        assert checked["sensors"] == result["sensors"]
+        native_fields = {r["path"]: r["value"] for r in checked["fields"]}
+        for field in ("timers.count", "timers[0].name", "timers[1].name", "screens[0].widgets[1].key",
+                      "screens[0].widgets[2].source", "screens[0].widgets[3].source"):
+            assert native_fields[field] == fields[field], field
+    print("Drafts, duplicate warning decisions, cascade deletion and retained references passed.", flush=True)
+
+
+def bulk_group(gui, cli, source, scratch, env, evidence):
+    gui.shown("Add sensor…")  # --advanced entered this view directly with the requested model
+    choose_sensors(gui, 0)
+    gui.press("Next")
+    gui.press(sensor(gui, 33), "{SPACE}")
+    gui.containing("2 selected", "1 on other pages")
+    clear_selection(gui)
+    gui.press("Previous")
+    choose_sensors(gui, 0, 6)
+    assert not enabled(gui, "Stage IDs") and not enabled(gui, "Copy selected")
+    gui.set_text("Filter", "6800")
+    gui.containing("2 selected", "1 hidden by filter")
+    clear_selection(gui)
+    gui.press("Select filtered")
+    gui.shown("6 selected")
+    gui.set_text("Physical ID (hex)", "04")
+    gui.set_text("Application ID (hex)", "680F")
+    gui.press("Stage IDs")
+    for slot in range(6):
+        assert "Physical ID: 04, Application ID: 680F" in sensor(gui, slot)
+    gui.capture(evidence, "egui-advanced-group.png")
+    previous = win32gui.GetWindowRect(gui.hwnd)
+    win32gui.MoveWindow(gui.hwnd, previous[0], previous[1], 865, 640, True)
+    gui.shown("Application ID: 680F")
+    gui.capture(evidence, "egui-advanced-compact.png")
+    win32gui.MoveWindow(gui.hwnd, *previous[:2], previous[2] - previous[0], previous[3] - previous[1], True)
+    gui.press("Undo selected IDs")
+    for slot in range(6):
+        assert "Physical ID: 03, Application ID: 6800" in sensor(gui, slot)
+    gui.press("Copy selected")
+    gui.press("Paste sensors")
+    gui.shown("Paste sensor group")
+    assert value(gui, edit(gui, "Physical ID (hex)")) == "03"
+    assert value(gui, edit(gui, "Application ID (hex)")) == "6800"
+    gui.press("Cancel")
+    gui.press("Paste sensors")
+    gui.shown("Paste sensor group")
+    gui.set_text("Physical ID (hex)", "04")
+    gui.set_text("Application ID (hex)", "6810")
+    gui.press("Paste group")
+    gui.shown("Paste sensor group")
+    gui.set_text("Application ID (hex)", "680F")
+    gui.press("Paste group")
+    gui.press("Preview edits")
+    output = scratch / "bulk-xact.bin"
+    save(gui, output)
+    prior, new = inspect(cli, source, env)["sensors"], inspect(cli, output, env)["sensors"]
+    assert len(prior) == 96 and len(new) == 102
+    identity = ("name", "module", "band", "routing", "sub_id", "physical_id", "application_id")
+    assert [tuple(s[k] for k in identity) for s in new[:96]] == [tuple(s[k] for k in identity) for s in prior]
+    raw = output.read_bytes()
+    for old, copy in zip(new[:6], new[96:]):
+        assert [copy[k] for k in identity] == [old[k] for k in identity[:-2]] + [4, 0x680F]
+        assert raw[old["range"]["start"] + 8:old["range"]["end"]] == raw[copy["range"]["start"] + 8:copy["range"]["end"]]
+    # Return to the preview so the saved file's host-specific path stays out of the capture.
+    gui.press("Preview edits")
+    gui.press("Discard all staged edits…")
+    gui.shown("Discard all staged edits?")
+    wait(lambda: gui.api.GetFocusedElement().CurrentName == "Keep edits", "safe default on discard")
+    gui.capture(evidence, "egui-advanced-discard.png")
+    gui.press("Keep edits")
+    gui.containing("Pasted telemetry sensor [96]")
+    gui.press("Discard all staged edits…")
+    gui.press("Discard edits")
+    gui.shown("No staged edits. Select a telemetry sensor or a changed telemetry ID to stage a repair.")
+    assert inspect(cli, output, env)["sensors"] == new
+    print("Mixed selection blocked; six-row stage, undo, group paste and all 102 exported identities passed.", flush=True)
+
+
+def main():
+    package, examples, runtime, evidence, env = packaged_paths(__doc__)
+    exe, cli = package / "ethos-model-inspector.exe", package / "ethos-model.exe"
+    verify_bundled_evidence(package)
+    check_build_paths(exe, cli)
+    for name in ("throttle-before.bin", "throttle-after.bin"):
+        inspect(cli, examples / name, env)
+    assert subprocess.run([cli, "preview", examples / "throttle-after.bin", "--field", "model.name=Bench model"],
+                          capture_output=True, env=env).returncode != 0
+    source = package / "fixtures/xact-matrix.bin"
+    with tempfile.TemporaryDirectory(prefix="ethos-management-smoke-") as directory:
+        scratch = Path(directory)
+        with launch(exe, scratch, env, ["--advanced", source]) as gui:
+            bulk_group(gui, cli, source, scratch, env, evidence)
+            sensor_management(gui, cli, package, scratch, env, runtime, evidence)
+            compare_and_read_only(gui, cli, package, env)
+            multirotor_and_restricted(gui, cli, package, scratch, env)
+    print("Packaged egui advanced tools smoke passed.")
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("package", type=Path)
-    parser.add_argument("fixtures", type=Path)
-    parser.add_argument("--runtime", type=Path, help="Also validate an exported copy in an extracted, pinned FrSky runtime")
-    args = parser.parse_args()
-    run_smoke(args.package.resolve(), args.fixtures.resolve(), args.runtime.resolve() if args.runtime else None)
+    main()

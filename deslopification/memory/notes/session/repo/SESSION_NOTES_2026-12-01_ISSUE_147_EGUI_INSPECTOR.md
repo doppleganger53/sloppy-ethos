@@ -6,11 +6,11 @@
 
 ## What changed
 
-The Windows ZIP launches the egui Inspector for comparison, single-sensor ID repair, dependency browsing and validation of a saved copy. Advanced tools opens the existing sensor-management interface. Both use the Inspector session and codec. The comparator retains the matched field in the current file so a repair can follow a sensor whose slot changed between backups.
+The Windows ZIP uses egui for both comparison and sensor management. The first iteration opened a second window for group operations. After pilot feedback, **Manage sensors** moved into the comparison session. Bulk ID changes, drafts, pasted sensors and reviewed deletions now share one staged preview and verified-copy export. The comparator retains the matched current field so a repair can follow a sensor whose slot changed between backups.
 
 ## Why
 
-The pilot selected egui after the [framework evaluation](../../../../../model-inspector/docs/usability-146/README.md). Staging the migration keeps group editing and structural operations available during the transition.
+The pilot selected egui after the [framework evaluation](../../../../../model-inspector/docs/usability-146/README.md) and requested the same interface for advanced tools. Keeping the same model and selection context avoids saving an intermediate copy just to manage sensors.
 
 ## Validation and follow-up
 

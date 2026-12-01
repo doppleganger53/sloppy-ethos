@@ -1,11 +1,12 @@
 use crate::desktop_tools::Tools;
+use crate::sensor_management::{labeled_input, SensorManagement, Update};
 use crate::session::{section_label, Row, Session, Target, View};
 use eframe::egui::{self, Key, Modifiers, Ui};
 use std::path::{Path, PathBuf};
 
 const PAGE_SIZE: usize = 32;
 
-pub fn run(paths: Vec<PathBuf>) -> Result<(), String> {
+pub fn run(paths: Vec<PathBuf>, advanced: bool) -> Result<(), String> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1000.0, 680.0])
@@ -17,7 +18,7 @@ pub fn run(paths: Vec<PathBuf>) -> Result<(), String> {
         options,
         Box::new(move |cc| {
             cc.egui_ctx.set_visuals(egui::Visuals::light());
-            Ok(Box::new(Desktop::new(&paths)))
+            Ok(Box::new(Desktop::new(&paths, advanced)))
         }),
     )
     .map_err(|e| e.to_string())
@@ -26,6 +27,10 @@ pub fn run(paths: Vec<PathBuf>) -> Result<(), String> {
 struct Desktop {
     session: Session,
     tools: Tools,
+    management: SensorManagement,
+    managing: bool,
+    preview_warnings: Result<Vec<String>, String>,
+    discard_review: bool,
     view: View,
     filter: String,
     rows: Vec<Row>,
@@ -40,11 +45,19 @@ struct Desktop {
 }
 
 impl Desktop {
-    fn new(paths: &[PathBuf]) -> Self {
+    fn new(paths: &[PathBuf], advanced: bool) -> Self {
         let mut app = Self {
             session: Session::default(),
             tools: Tools::default(),
-            view: View::Settings(None),
+            management: SensorManagement::default(),
+            managing: advanced,
+            preview_warnings: Ok(Vec::new()),
+            discard_review: false,
+            view: if advanced {
+                View::Telemetry
+            } else {
+                View::Settings(None)
+            },
             filter: String::new(),
             rows: Vec::new(),
             page: 0,
@@ -83,23 +96,38 @@ impl Desktop {
     fn open(&mut self, current: &Path, earlier: Option<&Path>) -> Result<(), String> {
         self.session.open(current, earlier)?;
         self.tools = Tools::default();
-        self.navigate(if earlier.is_some() {
-            View::Differences(None)
+        self.management = SensorManagement::default();
+        if self.managing {
+            self.manage();
+        } else if earlier.is_some() {
+            self.navigate(View::Differences(None));
         } else {
-            View::Settings(None)
-        });
+            self.navigate(View::Settings(None));
+        }
         Ok(())
     }
 
     fn navigate(&mut self, view: View) {
+        self.managing = false;
         self.view = view;
         self.filter.clear();
         self.inform("");
         self.refresh();
     }
 
+    fn manage(&mut self) {
+        self.navigate(View::Telemetry);
+        self.managing = true;
+        self.management.sync_ids(&self.session);
+    }
+
     fn refresh(&mut self) {
         self.rows = self.session.rows(&self.view, &self.filter);
+        if self.view == View::Staged && self.session.has_edits() {
+            self.preview_warnings = self.session.export_warnings();
+        } else {
+            self.preview_warnings = Ok(Vec::new());
+        }
         self.page = 0;
         self.selected = None;
         self.focus_editor = false;
@@ -206,7 +234,7 @@ impl Desktop {
                 (
                     View::Telemetry,
                     "Telemetry IDs",
-                    self.view == View::Telemetry,
+                    self.view == View::Telemetry && !self.managing,
                     has_current,
                 ),
                 (
@@ -224,15 +252,13 @@ impl Desktop {
                 }
             }
             if ui
-                .add_enabled(!self.session.unsaved, egui::Button::new("Advanced tools…"))
-                .on_hover_text("Open the full sensor editor in a separate window.")
-                .on_disabled_hover_text(
-                    "Save a copy or undo staged edits before opening the full sensor editor.",
+                .add_enabled(
+                    has_current,
+                    egui::Button::selectable(self.managing, "Manage sensors"),
                 )
                 .clicked()
             {
-                let result = crate::open_advanced(&self.session);
-                self.report(result);
+                self.manage();
             }
         });
     }
@@ -313,6 +339,41 @@ impl Desktop {
     }
 
     fn actions(&mut self, ui: &mut Ui, frame: &eframe::Frame) {
+        if self.managing {
+            let start = (self.page * PAGE_SIZE).min(self.rows.len());
+            let end = (start + PAGE_SIZE).min(self.rows.len());
+            if let Some(update) =
+                self.management
+                    .show(ui, &mut self.session, &self.rows, &self.rows[start..end])
+            {
+                match update {
+                    Ok(Update::Notice(message)) => self.inform(message),
+                    Ok(Update::RestoreRow) => {
+                        if let Some(index) = self.selected.or_else(|| {
+                            self.rows.iter().position(|r| {
+                                r.target
+                                    .as_ref()
+                                    .is_some_and(|t| self.management.checked.contains(t))
+                            })
+                        }) {
+                            self.select(index, false);
+                        }
+                        ui.ctx().request_repaint();
+                    }
+                    Ok(Update::Changed { message, reveal }) => {
+                        self.refresh_management(reveal);
+                        self.inform(message);
+                    }
+                    Err(error) => self.report(Err(error)),
+                }
+            }
+            let focused = self
+                .selected
+                .and_then(|i| self.rows.get(i))
+                .and_then(|r| r.target.as_ref());
+            self.tools.show(ui, frame, &self.session, focused);
+            return;
+        }
         let selected = self.selected.and_then(|index| self.rows.get(index));
         let target = selected.and_then(|row| row.target.clone());
         let cells = selected.map(|row| row.cells.clone());
@@ -345,8 +406,8 @@ impl Desktop {
                 {
                     let (phys, app) = self.session.id_permissions(*slot);
                     ui.horizontal_wrapped(|ui| {
-                        let physical = edit_id(ui, "Physical ID (hex)", &mut self.physical, phys);
-                        let application = edit_id(ui, "Application ID (hex)", &mut self.application, app);
+                        let physical = labeled_input(ui, "Physical ID (hex)", &mut self.physical, phys, 65.0);
+                        let application = labeled_input(ui, "Application ID (hex)", &mut self.application, app, 65.0);
                         if focus_editor {
                             if app && (!phys || cells[0].ends_with(".application_id")) {
                                 application.request_focus();
@@ -396,9 +457,19 @@ impl Desktop {
         }
 
         if self.view == View::Staged {
+            match &self.preview_warnings {
+                Ok(warnings) => {
+                    for warning in warnings {
+                        ui.label(warning);
+                    }
+                }
+                Err(reason) => {
+                    ui.label(format!("Saving is blocked: {reason}"));
+                }
+            }
             ui.horizontal_wrapped(|ui| {
                 if ui
-                    .add_enabled(self.session.has_edits(), egui::Button::new("Save copy…"))
+                    .add_enabled(self.session.has_edits() && self.preview_warnings.is_ok(), egui::Button::new("Save copy…"))
                     .clicked()
                 {
                     let result = self.save(frame);
@@ -417,9 +488,109 @@ impl Desktop {
                         self.inform("Selected edit removed.");
                     }
                 }
+                let discard = ui.add_enabled(self.session.has_edits(), egui::Button::new("Discard all staged edits…"));
+                if discard.clicked() { self.discard_review = true; }
+                if self.discard_review {
+                    let modal = egui::Modal::new(egui::Id::unique("discard_staged")).show(ui.ctx(), |ui| {
+                        ui.set_width((ui.ctx().content_rect().width() - 50.0).clamp(90.0, 420.0));
+                        ui.heading("Discard all staged edits?");
+                        ui.label("Restore the opened model and discard the staged ID changes, added or pasted sensors, deletions and incomplete drafts? Saved files stay on disk.");
+                        ui.horizontal_wrapped(|ui| {
+                            let cancel = ui.button("Keep edits");
+                            if discard.clicked() { cancel.request_focus(); }
+                            (cancel.clicked(), ui.button("Discard edits").clicked())
+                        }).inner
+                    });
+                    if modal.inner.1 {
+                        self.session.discard_edits();
+                        self.management = SensorManagement::default();
+                        self.refresh();
+                        self.inform("All staged edits discarded. The opened files are still available.");
+                    }
+                    if modal.inner.0 || modal.inner.1 || modal.should_close() {
+                        self.discard_review = false;
+                        discard.request_focus();
+                    }
+                }
             });
         }
         self.tools.show(ui, frame, &self.session, target.as_ref());
+    }
+
+    fn refresh_management(&mut self, reveal: bool) {
+        let old_index = self.selected.unwrap_or(0);
+        let old_target = self
+            .selected
+            .and_then(|i| self.rows.get(i))
+            .and_then(|r| r.target.clone());
+        self.refresh();
+        if reveal
+            && self
+                .management
+                .checked
+                .iter()
+                .any(|t| !self.rows.iter().any(|r| r.target.as_ref() == Some(t)))
+        {
+            self.filter.clear();
+            self.refresh();
+        }
+        let wanted = if reveal {
+            self.management.checked.first()
+        } else {
+            old_target.as_ref()
+        };
+        if !self.rows.is_empty() {
+            let index = wanted
+                .and_then(|t| self.rows.iter().position(|r| r.target.as_ref() == Some(t)))
+                .unwrap_or(old_index.min(self.rows.len() - 1));
+            self.select(index, false);
+        }
+    }
+
+    fn controls(
+        &mut self,
+        ui: &mut Ui,
+        frame: &eframe::Frame,
+        open: bool,
+        compare: bool,
+        focus_filter: bool,
+    ) {
+        self.file_row(ui, frame, false, open);
+        self.file_row(ui, frame, true, compare);
+        self.navigation(ui);
+        ui.separator();
+        if self.session.current.is_some() {
+            ui.heading(if self.managing {
+                "Manage sensors"
+            } else {
+                self.view.title()
+            });
+            self.filters(ui, focus_filter);
+            self.actions(ui, frame);
+        } else {
+            ui.label(if self.managing {
+                "Open a current model to manage its telemetry sensors."
+            } else {
+                "Open the current model, then choose its earlier backup to see what changed."
+            });
+        }
+        if !self.message.is_empty() {
+            if self.error {
+                ui.colored_label(ui.visuals().error_fg_color, &self.message);
+            } else {
+                ui.label(&self.message);
+            }
+        }
+        if self.session.current.is_some() {
+            let warnings = self.session.warnings();
+            if !warnings.is_empty() {
+                ui.collapsing(format!("Model warnings ({})", warnings.len()), |ui| {
+                    for warning in warnings {
+                        ui.label(warning);
+                    }
+                });
+            }
+        }
     }
 
     fn results(&mut self, ui: &mut Ui) {
@@ -469,7 +640,13 @@ impl Desktop {
             self.view.columns()
         };
         let wide = ui.available_width() >= 740.0;
+        let widths = if self.view == View::Telemetry {
+            [0.36, 0.15, 0.18, 0.31]
+        } else {
+            [0.43, 0.21, 0.21, 0.15]
+        };
         let mut selection = None;
+        let mut toggle = None;
         let mut dependency = None;
         self.focus_row |= self.tools.take_row_focus();
         let modal = ui.memory(|m| m.top_modal_layer().is_some());
@@ -486,7 +663,7 @@ impl Desktop {
                     });
                 }
                 if wide {
-                    columns(ui, |ui, col| {
+                    columns(ui, widths, |ui, col| {
                         ui.strong(headings[col]);
                     });
                     ui.separator();
@@ -507,19 +684,30 @@ impl Desktop {
                         egui::UiBuilder::new()
                             .scope_id(egui::Id::unique(("inspector_result", index))),
                         |ui| {
-                            ui.add(
-                                egui::Button::selectable(
-                                    self.selected == Some(index),
-                                    &row.cells[0],
+                            if self.managing {
+                                let mut checked = row
+                                    .target
+                                    .as_ref()
+                                    .is_some_and(|t| self.management.checked.contains(t));
+                                ui.checkbox(&mut checked, &row.cells[0])
+                            } else {
+                                ui.add(
+                                    egui::Button::selectable(
+                                        self.selected == Some(index),
+                                        &row.cells[0],
+                                    )
+                                    .wrap(),
                                 )
-                                .wrap(),
-                            )
+                            }
                         },
                     )
                     .inner
                     .accessible_name(accessible_name());
                 if response.clicked() {
-                    selection = Some((index, true));
+                    if self.managing {
+                        toggle = row.target.clone();
+                    }
+                    selection = Some((index, !self.managing));
                 }
                 if restore_focus && self.selected == Some(index) {
                     response.request_focus();
@@ -555,7 +743,7 @@ impl Desktop {
                 }
             };
             if wide {
-                columns(ui, |ui, col| {
+                columns(ui, widths, |ui, col| {
                     if col == 0 {
                         field_button(ui);
                     } else {
@@ -573,6 +761,9 @@ impl Desktop {
             ui.separator();
         }
         if let Some((index, edit)) = selection {
+            if let Some(target) = toggle {
+                self.management.toggle(&target, &self.session);
+            }
             self.select(index, edit);
             if edit {
                 // Row actions precede the table, including on a narrow screen.
@@ -593,25 +784,16 @@ impl Desktop {
     }
 }
 
-fn columns(ui: &mut Ui, mut cell: impl FnMut(&mut Ui, usize)) {
+fn columns(ui: &mut Ui, widths: [f32; 4], mut cell: impl FnMut(&mut Ui, usize)) {
     let width = ui.available_width() - 3.0 * ui.spacing().item_spacing.x;
     ui.horizontal_top(|ui| {
-        for (i, fraction) in [0.43, 0.21, 0.21, 0.15].into_iter().enumerate() {
+        for (i, fraction) in widths.into_iter().enumerate() {
             ui.vertical(|ui| {
                 ui.set_width(width * fraction);
                 cell(ui, i);
             });
         }
     });
-}
-
-fn edit_id(ui: &mut Ui, caption: &str, value: &mut String, editable: bool) -> egui::Response {
-    let label = ui.label(caption);
-    ui.add_enabled(
-        editable,
-        egui::TextEdit::singleline(value).desired_width(65.0),
-    )
-    .labelled_by(label.id)
 }
 
 fn confirm(frame: &eframe::Frame, title: &str, description: &str) -> bool {
@@ -643,34 +825,34 @@ impl eframe::App for Desktop {
                 )
             })
         };
-        egui::CentralPanel::default().frame(egui::Frame::central_panel(ui.style()).inner_margin(12)).show(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                self.file_row(ui, frame, false, open);
-                self.file_row(ui, frame, true, compare);
-                self.navigation(ui);
-                ui.separator();
-                if self.session.current.is_some() {
-                    ui.heading(self.view.title());
-                    self.filters(ui, focus_filter);
-                    self.actions(ui, frame);
-                } else {
-                    ui.label("Open the current model, then choose its earlier backup to see what changed.");
-                }
-                if !self.message.is_empty() {
-                    if self.error { ui.colored_label(ui.visuals().error_fg_color, &self.message); }
-                    else { ui.label(&self.message); }
-                }
-                if self.session.current.is_some() {
-                    let warnings = self.session.warnings();
-                    if !warnings.is_empty() {
-                        ui.collapsing(format!("Model warnings ({})", warnings.len()), |ui| {
-                            for warning in warnings { ui.label(warning); }
+        egui::CentralPanel::default()
+            .frame(egui::Frame::central_panel(ui.style()).inner_margin(12))
+            .show(ui, |ui| {
+                if self.managing && self.session.current.is_some() {
+                    let height = ui.available_height();
+                    egui::ScrollArea::vertical()
+                        .id_salt("management_commands")
+                        .max_height(height * 0.72)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            self.controls(ui, frame, open, compare, focus_filter)
                         });
-                    }
-                    self.results(ui);
+                    ui.separator();
+                    egui::ScrollArea::vertical()
+                        .id_salt("management_rows")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| self.results(ui));
+                } else {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            self.controls(ui, frame, open, compare, focus_filter);
+                            if self.session.current.is_some() {
+                                self.results(ui);
+                            }
+                        });
                 }
             });
-        });
         if let Some(response) = ui
             .memory(|m| m.focused())
             .and_then(|id| ui.ctx().read_response(id))
@@ -690,11 +872,66 @@ mod tests {
     use super::*;
 
     #[test]
+    fn manage_sensors_keeps_checked_slots_across_filters_pages_and_preview() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+        let mut app = Desktop::new(&[], true);
+        assert!(app.managing);
+        app.open(&fixtures.join("xact-matrix.bin"), None).unwrap();
+        assert!(app.managing);
+        let first = Target::Sensor(0);
+        let last = Target::Sensor(app.rows.len() - 1);
+        app.management.toggle(&last, &app.session);
+        app.management.toggle(&first, &app.session);
+        let checked = vec![first.clone(), last];
+        assert_eq!(app.management.checked, checked);
+
+        app.page = 2;
+        app.filter = "sensor not in this model".into();
+        app.refresh();
+        assert!(app.rows.is_empty());
+        assert_eq!(app.management.checked, checked);
+        app.session.stage(0, "04", "6800").unwrap();
+        app.navigate(View::Staged);
+        assert!(!app.managing && app.session.has_edit(&first));
+        app.manage();
+        assert_eq!(app.management.checked, checked);
+        assert!(app.session.unsaved);
+
+        // Opening another current model clears identities from the previous model.
+        app.open(&fixtures.join("layout-references.bin"), None)
+            .unwrap();
+        assert!(app.managing && app.management.checked.is_empty());
+    }
+
+    #[test]
+    fn pasted_rows_can_be_reached_when_the_previous_filter_hides_them() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+        let current = fixtures.join("throttle-after.bin");
+        let backup = fixtures.join("throttle-before.bin");
+        let mut app = Desktop::new(&[backup.clone(), current.clone()], true);
+        app.session.copy_sensors(&[Target::Sensor(0)]).unwrap();
+        let copies = app.session.paste_sensors(None).unwrap();
+        app.filter = "no matches".into();
+        app.refresh();
+        app.management.checked = copies.clone();
+        app.refresh_management(true);
+        assert!(app.filter.is_empty());
+        assert_eq!(
+            app.rows[app.selected.unwrap()].target.as_ref(),
+            Some(&copies[0])
+        );
+        app.navigate(View::Staged);
+        assert!(!app.rows.is_empty());
+        assert_eq!(app.session.backup.as_ref().unwrap().path, backup);
+        assert_eq!(app.session.current.as_ref().unwrap().path, current);
+    }
+
+    #[test]
     fn replacing_a_staged_comparison_is_transactional() {
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
         let backup = fixtures.join("throttle-before.bin");
         let current = fixtures.join("throttle-after.bin");
-        let mut app = Desktop::new(&[backup.clone(), current.clone()]);
+        let mut app = Desktop::new(&[backup.clone(), current.clone()], false);
         app.filter = "Throttle amps".into();
         app.refresh();
         app.select(0, true);

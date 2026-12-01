@@ -1,6 +1,6 @@
 # Packaged Inspector comparison and repair
 
-**A changed Application ID now leads directly to its repair.** The earlier build displayed two values without visible column captions and required a separate search in Telemetry IDs. The packaged egui view labels both file roles, puts the checksum under **File metadata**, and opens the matched sensor’s ID editor from the selected change. The pilot preferred egui during the framework review. This walkthrough tested the production executable from the Windows x64 ZIP with synthetic files. [Framework decision and baseline](../usability-146/README.md)
+**A changed Application ID now leads directly to its repair.** The earlier build displayed two values without visible column captions and required a separate search in Telemetry IDs. The packaged egui view labels both file roles, puts the checksum under **File metadata**, and opens the matched sensor’s ID editor from the selected change. **Manage sensors** uses the same session for drafts, group edits, copies and deletions. The pilot preferred egui during the framework review. This walkthrough tested the production executable from the Windows x64 ZIP with synthetic files. [Framework decision and baseline](../usability-146/README.md)
 
 ## Read and repair one change
 
@@ -25,14 +25,26 @@
 
 Both 96- and 120-DPI captures used the same 2560 × 1600 Windows 11 display at 125%. The new 96-DPI image is a foreground capture of Windows scaling a 96-DPI child process (`__COMPAT_LAYER=DPIUNAWARE`). The new wide client measured 1250 × 850 physical pixels in both captures. The native 96-DPI baseline shows unscaled application pixels. A physical display set to 100% was unavailable.
 
-## Ambiguity, errors and advanced tools
+## Ambiguity and errors
 
 - The smoke generated a copy of the public `id-conflict.bin` fixture with two changed, indistinguishable **Twin** sensors. Selecting the **Ambiguous** result explained that their individual changes could not be assigned to a current sensor. Both the stage action and the jump to Telemetry IDs were absent.
 - The empty app supplied an opening instruction and disabled Compare. Comparing a model with itself reported **No decoded differences**. A filter without a match reported **No rows match this filter**. Attempting to replace the open model with an unsupported `99.1.37` file displayed the format error and preserved the previous pair.
-- **Advanced tools…** launched the packaged Win32 editor. Its existing smoke walked sensor add/copy/paste, bulk edits, cascading deletion, mixed and multirotor changes, read-only settings, dependencies, optional firmware validation and verified-copy export. [Advanced automation](../../packaging/smoke.py)
+
+## Sensor management in the same window
+
+The default comparison and **Manage sensors** share the open files, staged changes and preview. Filtering only changes which rows are shown. Check individual rows or choose **Select filtered** to add the matching rows to the selection. The count identifies checked rows hidden by the filter or on another page. **Clear selection** unchecks them all. The `--advanced` launch option opens this view directly.
+
+| Task | Packaged check |
+| --- | --- |
+| Stage a group | On `xact-matrix.bin`, a selection spanning two different ID groups disabled group editing and copying. **Select filtered** checked six sensors matching `6800`. Staging changed their IDs together. Undo restored all six. Canceling a paste and entering an out-of-range application ID created no copies. A successful paste retained all 96 original identities and all six new sub-IDs and settings. [Group edit](egui-advanced-group.png) · [Compact management view](egui-advanced-compact.png) |
+| Review sensor drafts and duplicates | A new form had seven empty fields. Cancel left the model unchanged. An explicitly staged incomplete draft listed its missing fields in Preview and blocked export. Editing it completed a sensor. Pasting a duplicate produced a warning before export. Declining kept the session, while accepting saved a separate copy. |
+| Review a deletion | The review initially focused **Cancel**. Escape returned with all three checked items intact. The cascade review identified selected sensors and drafts, direct dependents and indirect dependents. The staged removal cleared a widget slot and preserved the other widget-to-timer references after renumbering. The pinned 1.6.8 firmware reloaded the exported copy with those references intact. [Initial warning](egui-advanced-delete-warning.png) · [Cascade review](egui-advanced-cascade.png) |
+| Discard staged edits | The confirmation initially focused **Keep edits**, which returned to the six pasted sensor rows. Choosing **Discard edits** cleared the staged operations. The previously saved 102-sensor copy remained intact. [Discard confirmation](egui-advanced-discard.png) |
+
+The [sensor management smoke](../../packaging/smoke.py) also checks calculated/DIY changes, multirotor repairs, an editable Physical ID paired with a protected Application ID, and read-only RF settings against the source bytes.
 
 ## Reproduce
 
-Build and extract the package on Windows x64, then run both smoke commands from the [desktop build guide](../../README.md#build-and-verify-from-source). Both support `--runtime PATH` for the verified FrSky runtime and its separately installed Node.js. The [default UI smoke](../../packaging/egui_smoke.py) additionally accepts `--evidence DIRECTORY` to save client screenshots with Pillow 11.3 or later. Use a foreground Windows desktop for the keyboard and image checks.
+Build and extract the package on Windows x64, then run both smoke commands from the desktop build guide. Use a foreground Windows desktop for keyboard and image checks. Both suites accept `--runtime PATH` for the verified FrSky runtime with separately installed Node.js, and `--evidence DIRECTORY` to save client screenshots using Pillow 11.3 or later. [Desktop build guide](../../README.md#build-and-verify-from-source) · [Default workflow automation](../../packaging/egui_smoke.py)
 
-A pilot session on the delivered build is still open. The remaining questions are whether a pilot can identify the change direction unaided, whether a screen reader speaks both file roles clearly, and whether the compact layout or the handoff to Advanced tools slows down a repair. The automation checked Windows UI Automation names, focus and resulting bytes. Hardware and spoken screen-reader output were outside this run.
+A pilot session on the delivered build is still open. The remaining questions are whether a pilot can identify the change direction unaided, whether a screen reader speaks both file roles clearly, and whether the compact layout or checking sensors across pages slows down a repair. The automation checked Windows UI Automation names, focus and resulting bytes. Hardware and spoken screen-reader output were outside this run.

@@ -12,8 +12,22 @@ struct DependencyBrowser {
 }
 
 impl DependencyBrowser {
+    fn links(&self) -> impl Iterator<Item = &String> {
+        let edges = if self.incoming {
+            &self.graph.incoming
+        } else {
+            &self.graph.outgoing
+        };
+        edges
+            .get(self.path.last().expect("dependency root"))
+            .into_iter()
+            .flatten()
+            .filter(|next| !self.path.contains(next))
+    }
+
     fn show(&mut self, ui: &mut Ui) {
         ui.heading("Dependencies");
+        let previous_direction = self.incoming;
         ui.horizontal_wrapped(|ui| {
             let first = ui.radio_value(&mut self.incoming, false, "References");
             if std::mem::take(&mut self.take_focus) {
@@ -22,22 +36,24 @@ impl DependencyBrowser {
             ui.radio_value(&mut self.incoming, true, "Referenced by");
         });
 
-        let current = self.path.last().expect("dependency root");
-        ui.strong(self.graph.label(current));
-        let edges = if self.incoming {
-            &self.graph.incoming
-        } else {
-            &self.graph.outgoing
-        };
+        if self.incoming != previous_direction {
+            self.path.truncate(1);
+        }
         let mut follow = None;
         egui::ScrollArea::vertical()
             .max_height((ui.ctx().content_rect().height() - 230.0).max(60.0))
             .show(ui, |ui| {
+                if self.path.len() > 1 {
+                    let trail = self.path[..self.path.len() - 1]
+                        .iter()
+                        .map(|node| self.graph.label(node))
+                        .collect::<Vec<_>>()
+                        .join(" → ");
+                    ui.label(trail);
+                }
+                ui.strong(self.graph.label(self.path.last().expect("dependency root")));
                 let mut shown = false;
-                for next in edges.get(current).into_iter().flatten() {
-                    if self.path.contains(next) {
-                        continue;
-                    }
+                for next in self.links() {
                     shown = true;
                     if ui
                         .add(egui::Button::new(self.graph.label(next)).wrap())
@@ -51,6 +67,13 @@ impl DependencyBrowser {
                         "No further decoded objects reference this object."
                     } else {
                         "No further decoded references from this object."
+                    });
+                }
+                if !self.graph.notes.is_empty() {
+                    ui.collapsing("Dependency coverage", |ui| {
+                        for note in &self.graph.notes {
+                            ui.label(note);
+                        }
                     });
                 }
             });
@@ -203,5 +226,33 @@ impl Tools {
                 ctx.request_repaint();
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    #[test]
+    fn dependency_navigation_omits_ancestors_but_keeps_other_links() {
+        let browser = DependencyBrowser {
+            graph: Dependencies {
+                names: BTreeMap::new(),
+                outgoing: BTreeMap::from([(
+                    "second".into(),
+                    BTreeSet::from(["root".into(), "second".into(), "third".into()]),
+                )]),
+                incoming: BTreeMap::new(),
+                notes: vec![],
+            },
+            path: vec!["root".into(), "second".into()],
+            incoming: false,
+            take_focus: false,
+        };
+        assert_eq!(
+            browser.links().map(String::as_str).collect::<Vec<_>>(),
+            ["third"]
+        );
     }
 }

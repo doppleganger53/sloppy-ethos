@@ -19,9 +19,6 @@ import win32process
 from pywinauto import Application, keyboard
 from pywinauto.uia_defines import IUIA
 from comtypes import COMError
-from win32com.client import GetObject
-
-from smoke import select_file_dialog
 
 
 TITLE = "ETHOS Model Inspector"
@@ -56,6 +53,44 @@ def process_windows():
     return found
 
 
+def select_file_dialog(app, dialog_title, filename):
+    dialog = app.window(title=dialog_title, class_name="#32770")
+    dialog.wait("visible", timeout=15)
+    try:
+        # Windows exposes the filename in either the classic cmb13 host or the
+        # DirectUI filename combo. Address/search edits are separate shell controls.
+        def filename_edits():
+            controls = []
+            for edit in dialog.descendants(class_name="Edit"):
+                parent = edit.parent()
+                if edit.control_id() == 1152 and parent.handle == dialog.handle and edit.is_visible():
+                    controls.append(edit)  # edt1 in the folder picker
+                    continue
+                host = parent.parent()
+                classic = (edit.control_id(),host.class_name(),host.control_id()) == (1148,"ComboBoxEx32",1148)
+                modern = (edit.control_id(),host.class_name()) == (1001,"FloatNotifySink")
+                if edit.is_visible() and parent.class_name()=="ComboBox" and (classic or modern):
+                    controls.append(edit)
+            return controls
+        edit = wait(lambda: next(iter(filename_edits()), None), "native filename control")
+        edit.set_edit_text(str(filename))
+        wait(lambda: edit.window_text() == str(filename), "filename control")
+        dialog.child_window(control_id=1,class_name="Button").wrapper_object().post_message(0x00F5)
+        dialog.wait_not("visible",timeout=15)
+    except (RuntimeError, AssertionError) as exc:
+        raise AssertionError(f"{dialog_title} could not select {filename}. {window_state(app)}") from exc
+
+
+def window_state(app):
+    details = []
+    for window in app.windows(visible_only=True, enabled_only=False):
+        controls = [(c.class_name(), c.control_id(), c.is_enabled(), c.window_text()[:240])
+                    for c in window.descendants()
+                    if c.is_visible() and c.class_name() in {"Static", "Edit", "Button"}]
+        details.append((window.window_text(), controls))
+    return f"Visible windows and controls (class, id, enabled, text): {details!r}"
+
+
 class InspectorWindow:
     def __init__(self, process, hwnd):
         self.process = process
@@ -67,10 +102,18 @@ class InspectorWindow:
         self.scope = self.ui.tree_scope["descendants"]
 
     def root(self):
-        return self.api.ElementFromHandle(self.hwnd)
+        window = self.api.ElementFromHandle(self.hwnd)
+        # AccessKit exposes an egui modal as a nested Window. Its row editors can
+        # share names with controls in the underlying pane, which stays in UIA.
+        modal = window.FindFirst(self.ui.tree_scope["children"], self.api.CreatePropertyCondition(
+            self.ui.UIA_dll.UIA_ControlTypePropertyId, self.ui.UIA_dll.UIA_WindowControlTypeId))
+        return modal or window
 
-    def find(self, name, focusable=False):
+    def find(self, name, focusable=False, control_type=None):
         condition = self.api.CreatePropertyCondition(self.ui.UIA_dll.UIA_NamePropertyId, name)
+        if control_type is not None:
+            condition = self.api.CreateAndCondition(condition, self.api.CreatePropertyCondition(
+                self.ui.UIA_dll.UIA_ControlTypePropertyId, control_type))
         if focusable:
             condition = self.api.CreateAndCondition(condition, self.api.CreatePropertyCondition(
                 self.ui.UIA_dll.UIA_IsKeyboardFocusablePropertyId, True))
@@ -101,11 +144,11 @@ class InspectorWindow:
     def keys(self, sequence):
         hwnd = win32gui.GetForegroundWindow()
         assert win32process.GetWindowThreadProcessId(hwnd)[1] == self.process.pid, "Inspector lost desktop focus"
-        keyboard.send_keys(sequence, pause=0.015)
+        keyboard.send_keys(sequence, pause=0.015, with_spaces=True)
 
-    def press(self, name):
+    def press(self, name, key="{ENTER}"):
         self.focus(name)
-        self.keys("{ENTER}")
+        self.keys(key)
 
     def shortcut_dialog(self, shortcut, title, filename):
         self.keys(shortcut)
@@ -189,6 +232,11 @@ def repair_workflow(gui, package, before, after, scratch, runtime, evidence):
     gui.set_text("Application ID (hex)", "6803")
     gui.press("Stage change")
     gui.containing("Staged edits: 1")
+    gui.press("Manage sensors")
+    gui.shown("Add sensor…")
+    gui.shown(after.name)
+    gui.shown(before.name)
+    gui.containing("Sensor: Throttle amps [0]", "Physical ID: 03", "Application ID: 6803")
     gui.press("Preview edits")
     gui.shown(PREVIEW)
     gui.capture(evidence, "egui-preview.png")
@@ -289,26 +337,6 @@ def ambiguous_workflow(gui, package, scratch):
     print("Ambiguous matches, identical files and recovery from an unsupported file passed.", flush=True)
 
 
-def advanced_entry(gui):
-    wmi = GetObject("winmgmts:")
-    gui.press("Advanced tools…")
-    def child_window():
-        children = {int(row.ProcessId) for row in wmi.ExecQuery(
-            f"SELECT ProcessId FROM Win32_Process WHERE ParentProcessId={gui.process.pid}")}
-        return next(((pid, h) for pid, h in process_windows() if pid in children), None)
-    pid, hwnd = wait(child_window, "retained advanced editor launched from the default UI")
-    advanced = Application(backend="win32").connect(process=pid)
-    try:
-        window = advanced.window(handle=hwnd)
-        window.child_window(class_name="SysTreeView32").wait("visible", timeout=15)
-        window.child_window(class_name="SysListView32").wait("visible", timeout=15)
-        assert window.child_window(title="Open current…", class_name="Button").exists()
-    finally:
-        win32gui.PostMessage(hwnd, 0x0010, 0, 0)
-        advanced.wait_for_process_exit(timeout=10)
-    print("Advanced tools launched the packaged Win32 editor.", flush=True)
-
-
 def compare_sizes(exe, scratch, env, before, after, evidence):
     if evidence:
         with launch(exe, scratch, {**env, "__COMPAT_LAYER": "DPIUNAWARE"}, [before, after]) as normal:
@@ -334,8 +362,8 @@ def compare_sizes(exe, scratch, env, before, after, evidence):
         small.capture(evidence, "egui-long-filename.png")
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def packaged_paths(description):
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("package", type=Path)
     parser.add_argument("fixtures", type=Path)
     parser.add_argument("--runtime", type=Path, help="Validate the saved copy with the pinned FrSky runtime and Node")
@@ -343,8 +371,6 @@ def main():
     args = parser.parse_args()
     package = args.package.resolve()
     examples = args.fixtures.resolve()
-    exe = package / "ethos-model-inspector.exe"
-    before, after = (examples / f"throttle-{side}.bin" for side in ("before", "after"))
     runtime = args.runtime.resolve() if args.runtime else None
     evidence = args.evidence.resolve() if args.evidence else None
     if evidence:
@@ -357,6 +383,13 @@ def main():
             raise RuntimeError("Optional runtime validation needs Node.js.")
         paths.append(Path(node).parent)
     env = dict(os.environ, PATH=os.pathsep.join(str(p) for p in paths))
+    return package, examples, runtime, evidence, env
+
+
+def main():
+    package, examples, runtime, evidence, env = packaged_paths(__doc__)
+    exe = package / "ethos-model-inspector.exe"
+    before, after = (examples / f"throttle-{side}.bin" for side in ("before", "after"))
     with tempfile.TemporaryDirectory(prefix="ethos-147-smoke-") as directory:
         scratch = Path(directory)
         with launch(exe, scratch, env) as gui:
@@ -364,7 +397,6 @@ def main():
             dependency_workflow(gui, package)
             moved_sensor_workflow(gui, package, after, scratch)
             ambiguous_workflow(gui, package, scratch)
-            advanced_entry(gui)
         compare_sizes(exe, scratch, env, before, after, evidence)
     print("Packaged default Inspector smoke passed.")
 

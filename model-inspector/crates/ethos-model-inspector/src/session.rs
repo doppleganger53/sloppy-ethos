@@ -1,8 +1,8 @@
 use ethos_model::{
-    compare, Change, DeletePreview, Dependencies, DiffKind, Difference, Edit, Field, Model,
-    SensorCopy, SensorDraft, Value,
+    compare, Change, Dependencies, DiffKind, Difference, Edit, Field, Model, SensorCopy,
+    SensorDraft, Value,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 // FrSky's Model Setup menu. File framing and opaque regions follow the radio's sections.
@@ -150,6 +150,22 @@ impl Row {
             searchable,
             section: None,
         }
+    }
+}
+
+#[derive(Default, PartialEq, Eq)]
+pub struct DeletionEffects {
+    pub selected: Vec<String>,
+    pub direct: Vec<String>,
+    pub indirect: Vec<String>,
+    pub drafts: Vec<String>,
+    pub blockers: Vec<String>,
+    pub clears_widgets: bool,
+}
+
+impl DeletionEffects {
+    pub fn count(&self) -> usize {
+        self.selected.len() + self.direct.len() + self.indirect.len() + self.drafts.len()
     }
 }
 
@@ -729,6 +745,23 @@ impl Session {
     pub fn has_edits(&self) -> bool {
         !self.pending.is_empty() || !self.structural_changes.is_empty() || !self.drafts.is_empty()
     }
+
+    pub fn discard_edits(&mut self) {
+        if let (Some(current), Some(original)) = (&mut self.current, self.original.take()) {
+            current.model = original;
+            current.fields = current.model.fields();
+            current
+                .fields
+                .sort_by_key(|field| menu_rank(&field.section));
+        }
+        self.pending.clear();
+        self.structural_changes.clear();
+        self.drafts.clear();
+        // A copied sensor may refer to a staged object or slot that no longer exists.
+        self.clipboard = None;
+        self.unsaved = false;
+    }
+
     pub fn staged_count(&self) -> usize {
         self.pending.len() + self.structural_changes.len() + self.drafts.len()
     }
@@ -770,10 +803,29 @@ impl Session {
     fn apply_reviewed_structure(
         &mut self,
         model: Model,
-        pending: Vec<Change>,
+        mut pending: Vec<Change>,
         changes: Vec<Change>,
     ) -> Result<(), String> {
         let current = self.current.as_mut().ok_or("Open a model first.")?;
+        // Structural edits can shift the slots. Keep the identity that the pilot
+        // edited when recording these IDs alongside the structural operation.
+        for change in &mut pending {
+            if let Some((slot, physical)) = sensor_id_path(&change.path) {
+                if let Some(sensor) = current
+                    .model
+                    .sensors()
+                    .iter()
+                    .find(|sensor| sensor.slot == slot)
+                {
+                    let field = if physical {
+                        "Physical ID"
+                    } else {
+                        "Application ID"
+                    };
+                    change.path = format!("{} / {field} (slot {slot} when staged)", sensor.name);
+                }
+            }
+        }
         let previous = std::mem::replace(&mut current.model, model);
         if self.original.is_none() {
             self.original = Some(previous);
@@ -787,23 +839,30 @@ impl Session {
         Ok(())
     }
 
-    pub fn add_draft(&mut self) -> usize {
+    pub fn create_draft(&mut self, draft: SensorDraft) -> Result<Target, String> {
+        self.model()?;
         let id = self.next_draft;
+        let target = self.stage_draft(id, draft)?;
         self.next_draft += 1;
-        self.drafts.insert(id, SensorDraft::default());
-        self.unsaved = true;
-        id
+        Ok(target)
     }
 
     pub fn draft(&self, id: usize) -> Option<&SensorDraft> {
         self.drafts.get(&id)
     }
 
-    pub fn update_draft(&mut self, id: usize, draft: SensorDraft) -> Result<(), String> {
+    pub fn update_draft(&mut self, id: usize, draft: SensorDraft) -> Result<Target, String> {
+        if !self.drafts.contains_key(&id) {
+            return Err("This draft is no longer available.".into());
+        }
+        self.stage_draft(id, draft)
+    }
+
+    fn stage_draft(&mut self, id: usize, draft: SensorDraft) -> Result<Target, String> {
         if !draft.missing().is_empty() {
             self.drafts.insert(id, draft);
             self.unsaved = true;
-            return Ok(());
+            return Ok(Target::Draft(id));
         }
         let model = self
             .edited_model()?
@@ -819,7 +878,7 @@ impl Session {
             }],
         )?;
         self.drafts.remove(&id);
-        Ok(())
+        Ok(Target::Sensor(slot))
     }
 
     pub fn copy_sensors(&mut self, selection: &[Target]) -> Result<(), String> {
@@ -905,13 +964,12 @@ impl Session {
         &self,
         selection: &[Target],
         cascade: bool,
-    ) -> Result<DeletePreview, String> {
-        let (model, _, _) = if selection.iter().any(|t| matches!(t, Target::Sensor(_))) {
-            self.review_pending()?
-        } else {
-            (self.model()?.clone(), Vec::new(), Vec::new())
-        };
+    ) -> Result<DeletionEffects, String> {
         let slots = Self::selected_sensors(selection);
+        if slots.is_empty() {
+            return self.describe_deletion(selection, self.model()?, &slots, cascade);
+        }
+        let (model, _, _) = self.review_pending()?;
         self.describe_deletion(selection, &model, &slots, cascade)
     }
 
@@ -921,35 +979,52 @@ impl Session {
         model: &Model,
         slots: &[usize],
         cascade: bool,
-    ) -> Result<DeletePreview, String> {
-        let mut preview = if slots.is_empty() {
-            DeletePreview {
-                removed: Vec::new(),
-                blockers: Vec::new(),
-            }
-        } else {
-            let mut preview = model
+    ) -> Result<DeletionEffects, String> {
+        if selection.is_empty() || selection.iter().any(|t| matches!(t, Target::Field(_))) {
+            return Err("Select telemetry sensors or drafts to delete.".into());
+        }
+        let mut effects = DeletionEffects::default();
+        if !slots.is_empty() {
+            let plan = model
                 .preview_sensor_delete(slots, cascade)
                 .map_err(|e| e.to_string())?;
             let graph = model.dependencies();
-            for path in &mut preview.removed {
-                *path = graph.label(path);
+            let selected: BTreeSet<_> = slots
+                .iter()
+                .map(|s| format!("telemetry.sensors[{s}]"))
+                .collect();
+            for path in plan.removed {
+                effects.clears_widgets |= path.contains("].widgets[");
+                let group = if selected.contains(&path) {
+                    &mut effects.selected
+                } else if graph
+                    .outgoing
+                    .get(&path)
+                    .is_some_and(|uses| !uses.is_disjoint(&selected))
+                {
+                    &mut effects.direct
+                } else {
+                    &mut effects.indirect
+                };
+                group.push(graph.label(&path));
             }
-            preview
-        };
+            effects.blockers = plan.blockers;
+        }
         for target in selection {
             if let Target::Draft(id) = target {
-                if let Some(draft) = self.drafts.get(id) {
-                    let name = &draft.values[0];
-                    preview.removed.push(if name.is_empty() {
-                        format!("New sensor draft {}", id + 1)
-                    } else {
-                        format!("{name} (draft {})", id + 1)
-                    });
-                }
+                let draft = self
+                    .drafts
+                    .get(id)
+                    .ok_or("This draft is no longer available.")?;
+                let name = &draft.values[0];
+                effects.drafts.push(if name.is_empty() {
+                    format!("New sensor draft {}", id + 1)
+                } else {
+                    format!("{name} (draft {})", id + 1)
+                });
             }
         }
-        Ok(preview)
+        Ok(effects)
     }
 
     pub fn delete_sensors(
@@ -964,10 +1039,12 @@ impl Session {
             let model = edited
                 .delete_sensors_with_override(&slots, cascade, allow_warnings)
                 .map_err(|e| e.to_string())?;
-            let changes = self
-                .describe_deletion(selection, &edited, &slots, cascade)?
-                .removed
+            let effects = self.describe_deletion(selection, &edited, &slots, cascade)?;
+            let changes = effects
+                .selected
                 .into_iter()
+                .chain(effects.direct)
+                .chain(effects.indirect)
                 .map(|path| Change {
                     path,
                     before: "Present".into(),
@@ -975,6 +1052,8 @@ impl Session {
                 })
                 .collect();
             self.apply_reviewed_structure(model, pending, changes)?;
+        } else {
+            self.describe_deletion(selection, self.model()?, &[], cascade)?;
         }
         for target in selection {
             if let Target::Draft(id) = target {
@@ -1081,6 +1160,89 @@ mod tests {
     }
 
     #[test]
+    fn invalid_new_sensor_leaves_no_staged_draft_and_edit_promotes_the_same_draft() {
+        let mut session = Session::default();
+        session
+            .open(&fixture("layout-references.bin"), None)
+            .unwrap();
+        let draft = |physical: &str| SensorDraft {
+            values: ["Bench", "0", "1", "0", "0", physical, "6803"].map(str::to_owned),
+        };
+        assert!(session.create_draft(draft("GG")).is_err());
+        assert!(!session.has_edits());
+        assert!(!session.unsaved);
+        assert_eq!(session.create_draft(draft("")).unwrap(), Target::Draft(0));
+        assert!(session.update_draft(0, draft("GG")).is_err());
+        assert_eq!(session.draft(0).unwrap().values[5], "");
+        assert_eq!(
+            session.update_draft(0, draft("05")).unwrap(),
+            Target::Sensor(2)
+        );
+        assert!(session.draft(0).is_none());
+        assert!(session.update_draft(0, draft("")).is_err());
+    }
+
+    #[test]
+    fn discard_restores_in_memory_sources_and_keeps_the_export_for_validation() {
+        let mut session = Session::default();
+        let dir = std::env::temp_dir().join(format!("ethos-discard-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let current = dir.join("current.bin");
+        let saved = dir.join("export.bin");
+        std::fs::copy(fixture("layout-references.bin"), &current).unwrap();
+        let backup = fixture("default.bin");
+        session.open(&current, Some(&backup)).unwrap();
+        let differences = session.differences.clone();
+        let original_bytes = session.model().unwrap().to_bytes();
+        // Simulate a disconnected backup drive after opening.
+        std::fs::remove_file(&current).unwrap();
+        session
+            .delete_sensors(&[Target::Sensor(1)], true, false)
+            .unwrap();
+        session.save(&saved, false).unwrap();
+        session.stage(0, "05", "6803").unwrap();
+        session.copy_sensors(&[Target::Sensor(0)]).unwrap();
+        session.create_draft(SensorDraft::default()).unwrap();
+        assert_eq!(session.field_value("timers.count").as_deref(), Some("2"));
+        session.discard_edits();
+
+        assert_eq!(session.model().unwrap().to_bytes(), original_bytes);
+        assert_eq!(session.field_value("timers.count").as_deref(), Some("3"));
+        assert_eq!(session.current.as_ref().unwrap().path, current);
+        assert_eq!(session.backup.as_ref().unwrap().path, backup);
+        assert_eq!(session.differences, differences);
+        assert!(!session.has_edits() && !session.unsaved && !session.can_paste());
+        assert_eq!(session.last_export.as_ref(), Some(&saved));
+        assert_eq!(Model::open(&saved).unwrap().sensors().len(), 1);
+        std::fs::remove_file(saved).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn structural_preview_keeps_the_sensor_name_from_before_deletion() {
+        let mut session = Session::default();
+        session.open(&fixture("throttle-after.bin"), None).unwrap();
+        session.stage(1, "03", "6803").unwrap();
+        session
+            .delete_sensors(&[Target::Sensor(0)], false, false)
+            .unwrap();
+        assert_eq!(session.model().unwrap().sensors()[1].name, "Throttle temp");
+        session.stage(1, "03", "6804").unwrap();
+        let frozen = session.rows(&View::Staged, "6803");
+        assert_eq!(frozen.len(), 1);
+        assert_eq!(
+            frozen[0].cells[0],
+            "Throttle volts / Application ID (slot 1 when staged)"
+        );
+        assert!(frozen[0].target.is_none());
+        let active = session.rows(&View::Staged, "6804");
+        assert_eq!(
+            active[0].target,
+            Some(Target::Field("telemetry.sensors[1].application_id".into()))
+        );
+    }
+
+    #[test]
     fn a_repair_uses_the_current_slot_after_reordering() {
         let mut session = Session::default();
         session
@@ -1146,14 +1308,18 @@ mod tests {
         let mut session = Session::default();
         let original = fixture("layout-references.bin");
         session.open(&original, None).unwrap();
-        let blank = session.add_draft();
+        let blank = session.create_draft(SensorDraft::default()).unwrap();
         assert!(session.preview().unwrap_err().contains("Routing"));
         session.copy_sensors(&[Target::Sensor(0)]).unwrap();
         session.paste_sensors(None).unwrap();
         assert!(session.preview().is_err());
-        let selection = [Target::Draft(blank), Target::Sensor(1), Target::Sensor(2)];
+        let selection = [blank, Target::Sensor(1), Target::Sensor(2)];
         let preview = session.deletion_preview(&selection, true).unwrap();
-        assert_eq!(preview.removed.len(), 5);
+        assert_eq!(preview.count(), 5);
+        assert_eq!(preview.selected.len(), 2);
+        assert_eq!(preview.drafts, ["New sensor draft 1"]);
+        assert_eq!(preview.direct, ["Ref timer (timers[0])"]);
+        assert_eq!(preview.indirect, ["screens[0].widgets[1]"]);
         assert!(preview.blockers.is_empty());
         assert!(session.delete_sensors(&selection, false, false).is_err());
         assert_eq!(session.rows(&View::Telemetry, "").len(), 4);
@@ -1177,11 +1343,10 @@ mod tests {
             .open(&fixture("layout-references.bin"), None)
             .unwrap();
         for (name, physical) in [("Keep sensor", "05"), ("Delete sensor", "06")] {
-            let id = session.add_draft();
             let draft = SensorDraft {
                 values: [name, "0", "1", "0", "0", physical, "6803"].map(str::to_owned),
             };
-            session.update_draft(id, draft).unwrap();
+            session.create_draft(draft).unwrap();
         }
         session.stage(2, "06", "6803").unwrap();
         assert!(session.export_warnings().unwrap()[0].contains("duplicate S.Port key"));
