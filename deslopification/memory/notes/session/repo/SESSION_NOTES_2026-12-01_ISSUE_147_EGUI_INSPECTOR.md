@@ -14,6 +14,8 @@ The pilot consolidated telemetry ID inspection and editing in **Manage sensors**
 
 The pilot selected egui after the [framework evaluation](../../../../../model-inspector/docs/usability-146/README.md) and requested the same interface for advanced tools. Keeping the same model and selection context avoids saving an intermediate copy just to manage sensors.
 
+The approved editing design uses a sensor name to target all sensors with the same displayed Physical and Application IDs. A cell targets one sensor. Checkbox selection and the clipboard remain independent. The group editor reports filtered-out members and holds its slot list through staging.
+
 ## Validation and follow-up
 
 The [packaged QA report](../../../../../model-inspector/docs/usability-147/README.md) records the exercise on synthetic fixtures, the baseline screenshots and the pilot checks still open. Issue #142 owns folder discovery and can pass the earlier and current files to the normal desktop entry point.

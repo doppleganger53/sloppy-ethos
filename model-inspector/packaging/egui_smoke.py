@@ -161,6 +161,15 @@ class InspectorWindow:
         self.focus(caption)
         self.keys("^a{BACKSPACE}" + value)
 
+    def edit_sensor_id(self, slot, field, new_value, commit=True, evidence=None):
+        name = f"{field} for sensor {slot}"
+        self.press(f"Edit {name}")
+        wait(lambda: self.api.GetFocusedElement().CurrentName == name, f"inline editor for {name}")
+        self.keys(new_value)
+        self.containing("Editing 1 sensor")
+        self.capture(evidence, "egui-inline-id.png")
+        self.keys("{ENTER}" if commit else "{ESC}")
+
     def capture(self, evidence, filename):
         if evidence is None:
             return
@@ -272,8 +281,8 @@ def dependency_workflow(gui, package):
     gui.shown("layout-references.bin")
     gui.press("Manage sensors")
     sensor = gui.containing("Sensor: Repeated [1]", "Application ID:")
-    gui.press("Inspect Repeated [1]")
-    gui.shown("0 selected")
+    gui.press("Edit matching IDs for Repeated [1]")
+    gui.shown("0 checked for copy/delete")
     gui.focus(sensor)
     gui.keys("+{F10}")
     gui.press("Referenced by")
@@ -302,11 +311,10 @@ def moved_sensor_workflow(gui, package, earlier, scratch):
     gui.press("Show in Manage sensors")
     target = gui.containing("Sensor: Throttle amps [1]", "Application ID: 6803")
     wait(lambda: gui.api.GetFocusedElement().CurrentName == target, "matched current slot 1 has focus")
-    gui.shown("0 selected")
+    gui.shown("0 checked for copy/delete")
     gui.keys("{SPACE}")
-    gui.shown("1 selected")
-    gui.set_text("Application ID (hex)", "6802")
-    gui.press("Stage IDs")
+    gui.shown("1 checked for copy/delete")
+    gui.edit_sensor_id(1, "Application ID", "6802")
     gui.press("Preview edits")
     gui.shown("Field: Throttle amps / Application ID, Current: 6803, Proposed: 6802, Slot: 1")
     gui.press("Save copy…")

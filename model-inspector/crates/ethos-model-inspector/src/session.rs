@@ -148,6 +148,7 @@ pub struct Row {
     pub target: Option<Target>,
     pub searchable: String,
     pub section: Option<String>,
+    pub editable_ids: [bool; 2],
     pub sensor_order: Option<Box<SensorOrder>>,
 }
 
@@ -159,6 +160,7 @@ impl Row {
             target,
             searchable,
             section: None,
+            editable_ids: [false; 2],
             sensor_order: None,
         }
     }
@@ -351,7 +353,7 @@ impl Session {
                                 _ => String::new(),
                             }
                         });
-                    rows.push(Row::sensor(
+                    let mut row = Row::sensor(
                         [
                             format!(
                                 "{name} [{slot}]{}",
@@ -368,7 +370,12 @@ impl Session {
                         Target::Sensor(slot),
                         &name,
                         route_key,
-                    ));
+                    );
+                    if ids.is_some() {
+                        let (physical, app) = self.id_permissions(slot);
+                        row.editable_ids = [physical, app];
+                    }
+                    rows.push(row);
                 }
                 rows.extend(self.drafts.iter().map(|(&id, draft)| {
                     let [name, module, band, routing, sub, physical, application] = &draft.values;

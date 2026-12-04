@@ -27,7 +27,23 @@ pub fn run(paths: Vec<PathBuf>, advanced: bool) -> Result<(), String> {
     .map_err(|e| e.to_string())
 }
 
+struct CellEdit {
+    slot: usize,
+    column: usize,
+    value: String,
+    focus: bool,
+    error: Option<String>,
+}
+
+enum IdAction {
+    Group(usize),
+    Single(usize, usize),
+    Stage,
+    Cancel,
+}
+
 struct Desktop {
+    cell: Option<CellEdit>,
     session: Session,
     tools: Tools,
     management: SensorManagement,
@@ -51,6 +67,7 @@ struct Desktop {
 impl Desktop {
     fn new(paths: &[PathBuf], advanced: bool) -> Self {
         let mut app = Self {
+            cell: None,
             session: Session::default(),
             tools: Tools::default(),
             management: SensorManagement::default(),
@@ -115,9 +132,11 @@ impl Desktop {
     }
 
     fn navigate(&mut self, view: View) {
+        self.management.end_group();
+        self.cell = None;
         self.view = view;
         if self.view == View::ManageSensors {
-            self.management.sync_ids(&self.session);
+            self.management.sync_checked(&self.session);
         }
         self.filter.clear();
         self.inform("");
@@ -125,6 +144,7 @@ impl Desktop {
     }
 
     fn refresh(&mut self) {
+        self.cell = None;
         let search = if self.view == View::ManageSensors {
             ""
         } else {
@@ -375,15 +395,13 @@ impl Desktop {
             }
             let row = self.selected.and_then(|i| self.rows.get(i));
             let focused = row.and_then(|r| r.target.as_ref());
-            if let (Some(row), Some(target)) = (row, focused) {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(format!("Focused sensor: {}", row.cells[0]));
-                    if !self.management.checked.contains(target)
-                        && ui.button("Check focused sensor").clicked()
-                    {
-                        self.management.toggle(target, &self.session);
-                    }
-                });
+            if let Some(row) = row {
+                ui.label(format!("Focused sensor: {}", row.cells[0]));
+            }
+            if self.cell.is_some() {
+                ui.strong("Editing 1 sensor · Enter to stage · Esc to cancel");
+            } else if !self.management.group_active() {
+                ui.label("Click a sensor name to edit matching IDs. Click an ID to edit one sensor. Check rows to copy or delete.");
             }
             self.tools.show(ui, frame, &self.session, focused);
             return;
@@ -546,6 +564,57 @@ impl Desktop {
                 .and_then(|t| self.rows.iter().position(|r| r.target.as_ref() == Some(t)))
                 .unwrap_or(old_index.min(self.rows.len() - 1));
             self.select(index, false);
+        }
+    }
+
+    fn edit_ids(&mut self, action: IdAction) {
+        match action {
+            IdAction::Group(index) => {
+                self.cell = None;
+                self.management.end_group();
+                self.select(index, false);
+                if let Some(Target::Sensor(slot)) = self.rows[index].target {
+                    if self.rows[index].editable_ids.contains(&true) {
+                        self.management.start_group(&self.session, slot);
+                        self.focus_row = false;
+                    }
+                }
+            }
+            IdAction::Single(index, column) => {
+                self.management.end_group();
+                self.select(index, false);
+                self.focus_row = false;
+                let row = &self.rows[index];
+                if let Some(Target::Sensor(slot)) = row.target {
+                    self.cell = Some(CellEdit {
+                        slot,
+                        column,
+                        value: row.cells[column].clone(),
+                        focus: true,
+                        error: None,
+                    });
+                }
+            }
+            IdAction::Cancel => self.cell = None,
+            IdAction::Stage => {
+                let Some(edit) = &mut self.cell else { return };
+                let Some((physical, application)) = self.session.ids(edit.slot) else {
+                    return;
+                };
+                let mut values = [format!("{physical:02X}"), format!("{application:04X}")];
+                values[edit.column - 1] = edit.value.clone();
+                if let Err(error) = self.session.stage(edit.slot, &values[0], &values[1]) {
+                    edit.error = Some(error);
+                    edit.focus = true;
+                    return;
+                }
+                let slot = edit.slot;
+                self.refresh();
+                self.focus_row = self.selected.is_some();
+                self.inform(format!(
+                    "Updated sensor [{slot}] only. Review staged changes in Preview edits."
+                ));
+            }
         }
     }
 
@@ -738,6 +807,7 @@ impl Desktop {
         };
         let mut selection = None;
         let mut toggle = None;
+        let mut id_action = None;
         let mut focused = None;
         let mut dependency = None;
         self.focus_row |= self.tools.take_row_focus();
@@ -770,7 +840,7 @@ impl Desktop {
                     .collect::<Vec<_>>()
                     .join(", ")
             };
-            let mut field_button = |ui: &mut Ui| {
+            let mut field_button = |ui: &mut Ui, id_action: &mut Option<IdAction>| {
                 let id = match (sensors, &row.target) {
                     (true, Some(Target::Sensor(slot))) => {
                         egui::Id::unique(("inspector_sensor", *slot))
@@ -789,16 +859,22 @@ impl Desktop {
                                 let check = ui
                                     .checkbox(&mut checked, "")
                                     .accessible_name(accessible_name())
-                                    .on_hover_text("Include this sensor in the checked group");
+                                    .on_hover_text("Check this sensor for copy or deletion");
                                 let inspect = ui
                                     .add(
                                         egui::Button::selectable(
-                                            self.selected == Some(index),
+                                            row.target
+                                                .as_ref()
+                                                .is_some_and(|t| self.management.editing(t)),
                                             &row.cells[0],
                                         )
                                         .wrap(),
                                     )
-                                    .accessible_name(format!("Inspect {}", row.cells[0]));
+                                    .accessible_name(if row.editable_ids.contains(&true) {
+                                        format!("Edit matching IDs for {}", row.cells[0])
+                                    } else {
+                                        format!("Inspect {}", row.cells[0])
+                                    });
                                 (check, Some(inspect))
                             })
                             .inner
@@ -824,6 +900,7 @@ impl Desktop {
                     selection = Some((index, !sensors));
                 }
                 if inspect.as_ref().is_some_and(|r| r.clicked()) {
+                    *id_action = Some(IdAction::Group(index));
                     selection = Some((index, false));
                 }
                 if restore_focus && self.selected == Some(index) {
@@ -873,20 +950,37 @@ impl Desktop {
             if wide {
                 columns(ui, widths, |ui, col| {
                     if col == 0 {
-                        field_button(ui);
+                        field_button(ui, &mut id_action);
+                    } else if sensors && (1..=2).contains(&col) {
+                        id_cell(ui, row, col, index, &mut self.cell, &mut id_action);
                     } else {
                         ui.add(egui::Label::new(&row.cells[col]).wrap());
                     }
                 });
             } else {
-                field_button(ui);
-                for (heading, value) in headings[1..].iter().zip(&row.cells[1..]) {
-                    if !heading.is_empty() {
+                field_button(ui, &mut id_action);
+                for (offset, (heading, value)) in
+                    headings[1..].iter().zip(&row.cells[1..]).enumerate()
+                {
+                    if sensors && offset < 2 {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(*heading);
+                            id_cell(ui, row, offset + 1, index, &mut self.cell, &mut id_action);
+                        });
+                    } else if !heading.is_empty() {
                         ui.label(format!("{heading}: {value}"));
                     }
                 }
             }
             ui.separator();
+        }
+        if let Some(action) = id_action {
+            let cancel = matches!(action, IdAction::Cancel);
+            self.edit_ids(action);
+            ui.ctx().request_repaint();
+            if !cancel {
+                return;
+            }
         }
         if let Some((index, edit)) = selection {
             if let Some(target) = toggle {
@@ -913,6 +1007,70 @@ impl Desktop {
             // Modal focus blocks background widgets for the rest of its closing frame.
             ui.ctx().request_repaint();
         }
+    }
+}
+
+fn id_cell(
+    ui: &mut Ui,
+    row: &Row,
+    column: usize,
+    index: usize,
+    cell: &mut Option<CellEdit>,
+    action: &mut Option<IdAction>,
+) {
+    let value = &row.cells[column];
+    if !row.editable_ids[column - 1] {
+        ui.label(value).on_hover_text("Read only");
+        return;
+    }
+    let Some(Target::Sensor(slot)) = row.target else {
+        return;
+    };
+    let field = View::ManageSensors.columns()[column];
+    let id = egui::Id::unique(("sensor_id", slot, column));
+    if let Some(edit) = cell
+        .as_mut()
+        .filter(|e| e.slot == slot && e.column == column)
+    {
+        let mut output = egui::TextEdit::singleline(&mut edit.value)
+            .id(id)
+            .desired_width(68.0)
+            .show(ui);
+        let response = output
+            .response
+            .response
+            .accessible_name(format!("{field} for sensor {slot}"));
+        if std::mem::take(&mut edit.focus) {
+            response.request_focus();
+            response.scroll_to_me(None);
+            output
+                .state
+                .cursor
+                .set_char_range(Some(egui::text::CCursorRange::two(
+                    egui::text::CCursor::new(0),
+                    egui::text::CCursor::new(edit.value.chars().count()),
+                )));
+            output.state.store(ui.ctx(), id);
+        } else if response.has_focus() || response.lost_focus() {
+            if ui.input(|i| i.key_pressed(Key::Enter)) {
+                *action = Some(IdAction::Stage);
+            } else if response.lost_focus() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                action.get_or_insert(IdAction::Cancel);
+            }
+        }
+        if let Some(error) = &edit.error {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+        }
+    } else if ui
+        .push_id((slot, column), |ui| {
+            ui.button(value)
+                .accessible_name(format!("Edit {field} for sensor {slot}"))
+                .on_hover_text("Edit this sensor only")
+                .clicked()
+        })
+        .inner
+    {
+        *action = Some(IdAction::Single(index, column));
     }
 }
 

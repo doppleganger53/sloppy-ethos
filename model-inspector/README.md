@@ -27,11 +27,15 @@ The whole sensor list opens in radio slot order. Click a column heading once to 
 
 | To do this | Use these controls |
 | --- | --- |
-| Change a servo group's IDs | Check the S.Port sensors or choose **Select filtered** to check every match in the list. Review the selection count, enter the IDs once and choose **Stage IDs**. **Undo selected IDs** removes pending ID changes from the checked sensors. |
+| Edit one ID | Click the Physical ID or Application ID value in the row. Type the new hexadecimal value and press Enter to stage it. Esc or leaving the cell cancels the edit. |
+| Edit matching IDs | Click a sensor name. The editor highlights all S.Port sensors sharing its displayed Physical and Application IDs, including staged values. Review the group size and hidden count, enter either or both IDs, then choose **Stage group edit**. **Undo group IDs** removes pending ID edits for those sensors. |
+| Choose sensors for copy or deletion | Use the checkboxes or **Select filtered**. These checks and the sensor clipboard stay independent of both ID editors. |
 | Create or finish a sensor | Choose **Add sensor…**, enter its name and S.Port fields, then **Stage sensor**. You can stage an incomplete draft and finish it later with **Edit draft…**. **Preview edits** identifies the fields needed for export. |
 | Duplicate sensors | Check a sensor or a group with matching IDs, choose **Copy selected**, then **Paste sensors**. For a group, enter the new Physical and Application IDs together. Each copy retains its settings and Sub-ID. |
 | Remove sensors | Check the sensors and choose **Delete selected…**. The review lists the affected objects. **Cascade delete** includes direct and indirect dependents. Review any dependency warnings before choosing **Stage deletion**. |
 | Review or start over | **Preview edits** shows what will be written to the copy. **Discard all staged edits…** restores the originally opened model in memory. **Save copy…** exports to a new filename. |
+
+Group membership stays fixed while the editor is open, even if a new ID pair matches other sensors. Click a name again to calculate a new group. **Close group editor** keeps already staged edits.
 
 For an addition to `fixtures/layout-references.bin`, try module `0`, band `1`, routing `0`, sub-ID `0`, Physical ID `05` and Application ID `6803`. The Inspector uses firmware-captured defaults for supported S.Port IDs. It can also copy and delete decoded calculated or DIY sensors.
 
