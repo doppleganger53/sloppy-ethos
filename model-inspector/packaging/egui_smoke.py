@@ -390,6 +390,7 @@ def history_workflow(gui, before, after, scratch):
     gui.shown(f"Backup history · {first_pair} · Read only")
     assert not gui.find("Manage sensors").CurrentIsEnabled
     assert not gui.find("Stage change")
+    assert not gui.find("Show in Manage sensors")
     gui.press("Dependencies")
     gui.shown("Referenced by")
     gui.press("Close")

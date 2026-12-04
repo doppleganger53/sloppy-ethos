@@ -445,7 +445,7 @@ impl Desktop {
                         "Earlier backup: {}   Current model: {}",
                         cells[1], cells[2]
                     ));
-                    if ui.button("Show in Manage sensors").clicked() {
+                    if self.session.can_edit() && ui.button("Show in Manage sensors").clicked() {
                         self.show_current_sensor(slot);
                         ui.ctx().request_repaint();
                         return;
