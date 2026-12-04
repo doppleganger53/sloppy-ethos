@@ -11,6 +11,7 @@ This document explains the purpose of the top-level folders and key root files i
   - `scripts/SensorList/` (released)
   - `scripts/BoundryMap/` (released)
   - `scripts/SmartMapper/` (open/in progress, unreleased)
+  - `scripts/SportIdRepair/` (open/in progress, unreleased)
   - `scripts/ethos_events/` (released)
 - `Arduino FBus` is deferred work (issue [#84](https://github.com/doppleganger53/sloppy-ethos/issues/84))
   and does not currently have a checked-in script directory.

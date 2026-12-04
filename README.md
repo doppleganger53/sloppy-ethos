@@ -19,7 +19,7 @@ If you want to play around with finding repeatable, low-maintenance ways to effi
 **[Make your first widget](docs/FIRST_WIDGET.md)** · **[Download an existing script](#download-latest-script-releases)**
 
 Ethos Lua script workspace. Current active script directories include
-`SensorList`, `BoundryMap`, `SmartMapper`, and `ethos_events`.
+`SensorList`, `BoundryMap`, `SmartMapper`, `SportIdRepair`, and `ethos_events`.
 
 The Windows desktop inspector opens ETHOS model backups, compares settings, and
 exports verified telemetry ID or sensor-management changes to a separate model file. Start with the bundled
@@ -32,6 +32,8 @@ sample pair in the [ETHOS Model Inspector guide](model-inspector/README.md).
   release `0.2.0` is validated on Ethos 1.6.6.
 - `SmartMapper` (in progress): active, implemented for issue [#45](https://github.com/doppleganger53/sloppy-ethos/issues/45),
   but not yet part of the published script release list.
+- `SportIdRepair` (in progress): ETHOS `1.6.8` on-radio S.Port ID repair system tool for issue [#139](https://github.com/doppleganger53/sloppy-ethos/issues/139),
+  verified on WebSimulator `1.6.8`, pending physical hardware check and not yet part of the published script release list.
 - `ethos_events` (released): active utility script with a published release asset.
 - `Arduino FBus` (deferred): feasibility remains unresolved under issue
   [#84](https://github.com/doppleganger53/sloppy-ethos/issues/84), with no checked-in script release target yet.
@@ -120,6 +122,8 @@ To build a single install ZIP with multiple scripts:
 - `scripts/BoundryMap/assets/maps/`: ignored local-only map asset folder, created by contributors when packaging private maps
 - `scripts/ethos_events/main.lua`: system-tool event tracer entrypoint
 - `scripts/ethos_events/README.md`: event tracer usage notes
+- `scripts/SportIdRepair/main.lua`: ETHOS 1.6.8 on-radio S.Port ID repair system tool
+- `scripts/SportIdRepair/README.md`: SportIdRepair usage and verification notes
 - `tools/build.py`: syntax-check + packaging + simulator deploy script
 - `tools/sim/harness/run.py`: automated Ethos WebSimulator download, headless smoke, and GUI launch harness
 - `tools/create_todo_issues.py`: GitHub issue bootstrap for TODO backlog tracking
