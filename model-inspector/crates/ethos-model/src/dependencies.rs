@@ -240,6 +240,7 @@ impl Model {
     }
 
     pub fn preview_sensor_delete(&self, slots: &[usize], cascade: bool) -> Result<DeletePreview> {
+        self.require_edit_support()?;
         let mut removal = BTreeSet::new();
         for slot in slots {
             let path = format!("{SENSORS}[{slot}]");

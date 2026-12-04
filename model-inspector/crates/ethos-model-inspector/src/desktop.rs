@@ -1,3 +1,4 @@
+use crate::backup_history::{BackupBrowser, HistoryPair};
 use crate::desktop_tools::Tools;
 use crate::sensor_management::{labeled_input, SensorManagement, Update};
 use crate::sensor_table::SensorQuery;
@@ -45,6 +46,8 @@ enum IdAction {
 struct Desktop {
     cell: Option<CellEdit>,
     session: Session,
+    backup_history: BackupBrowser,
+    history_dates: Option<(String, String)>,
     tools: Tools,
     management: SensorManagement,
     sensor_query: SensorQuery,
@@ -69,6 +72,8 @@ impl Desktop {
         let mut app = Self {
             cell: None,
             session: Session::default(),
+            backup_history: BackupBrowser::default(),
+            history_dates: None,
             tools: Tools::default(),
             management: SensorManagement::default(),
             sensor_query: SensorQuery::default(),
@@ -117,11 +122,9 @@ impl Desktop {
 
     fn open(&mut self, current: &Path, earlier: Option<&Path>) -> Result<(), String> {
         self.session.open(current, earlier)?;
-        self.tools = Tools::default();
-        self.management = SensorManagement::default();
-        self.sensor_query = SensorQuery::default();
-        self.focused_sensor = None;
-        if self.view == View::ManageSensors {
+        self.history_dates = None;
+        self.reset_model_controls();
+        if self.view == View::ManageSensors && self.session.can_edit() {
             self.navigate(View::ManageSensors);
         } else if earlier.is_some() {
             self.navigate(View::Differences(None));
@@ -129,6 +132,24 @@ impl Desktop {
             self.navigate(View::Settings(None));
         }
         Ok(())
+    }
+
+    fn open_history_pair(&mut self, pair: HistoryPair) -> Result<(), String> {
+        self.session
+            .open_history_pair(&pair.earlier, &pair.later, pair.show_runtime)?;
+        self.history_dates = Some((pair.earlier_date, pair.later_date));
+        self.reset_model_controls();
+        self.navigate(View::Differences(None));
+        self.backup_history.open = false;
+        Ok(())
+    }
+
+    fn reset_model_controls(&mut self) {
+        self.tools = Tools::default();
+        self.management = SensorManagement::default();
+        self.sensor_query = SensorQuery::default();
+        self.focused_sensor = None;
+        self.discard_review = false;
     }
 
     fn navigate(&mut self, view: View) {
@@ -211,19 +232,24 @@ impl Desktop {
                 self.session.current.as_ref(),
             )
         };
-        let enabled = !earlier || self.session.current.is_some();
+        let enabled = !earlier
+            || (self.session.current.is_some() && self.session.history_show_runtime.is_none());
         let clicked = ui
             .horizontal_wrapped(|ui| {
                 let button = ui.add_enabled(enabled, egui::Button::new(label));
                 if let Some(opened) = opened {
-                    ui.label(
-                        opened
-                            .path
-                            .file_name()
-                            .unwrap_or_default()
-                            .to_string_lossy(),
-                    )
-                    .on_hover_text(opened.path.display().to_string());
+                    let filename = opened
+                        .path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy();
+                    let path = opened.path.display();
+                    if let Some(member) = &opened.archive_member {
+                        ui.label(format!("{filename} · {member}"))
+                            .on_hover_text(format!("{path}\n{member}"));
+                    } else {
+                        ui.label(filename).on_hover_text(path.to_string());
+                    }
                 }
                 button.clicked()
             })
@@ -258,6 +284,7 @@ impl Desktop {
     fn navigation(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             let has_current = self.session.current.is_some();
+            let can_edit = self.session.can_edit();
             for (view, label, is_active, enabled) in [
                 (
                     View::Settings(None),
@@ -275,13 +302,13 @@ impl Desktop {
                     View::ManageSensors,
                     "Manage sensors",
                     self.view == View::ManageSensors,
-                    has_current,
+                    can_edit,
                 ),
                 (
                     View::Staged,
                     "Preview edits",
                     self.view == View::Staged,
-                    has_current,
+                    can_edit,
                 ),
             ] {
                 if ui
@@ -418,7 +445,7 @@ impl Desktop {
                         "Earlier backup: {}   Current model: {}",
                         cells[1], cells[2]
                     ));
-                    if ui.button("Show in Manage sensors").clicked() {
+                    if self.session.can_edit() && ui.button("Show in Manage sensors").clicked() {
                         self.show_current_sensor(slot);
                         ui.ctx().request_repaint();
                         return;
@@ -459,7 +486,7 @@ impl Desktop {
                 }
                 Some(Target::Field(path)) if matches!(self.view, View::Settings(_)) => {
                     if let Some(field) = self.session.field(path) {
-                        ui.label(Session::field_help(field));
+                        ui.label(self.session.field_help(field));
                     }
                     let inspect = ui.button("Inspect bytes");
                     if focus_editor {
@@ -711,10 +738,27 @@ impl Desktop {
     ) {
         self.file_row(ui, frame, false, open);
         self.file_row(ui, frame, true, compare);
+        if ui.button("Backup history…").clicked() {
+            self.backup_history.open = true;
+        }
         self.navigation(ui);
         ui.separator();
         if self.session.current.is_some() {
             ui.heading(self.view.title());
+            if let Some((earlier, later)) = &self.history_dates {
+                ui.label(format!("Backup history · {earlier} → {later} · Read only"));
+            } else if !self.session.can_edit() {
+                ui.label("This model opens in read-only mode.");
+            }
+            if let (View::Differences(section), Some(show_runtime)) =
+                (&mut self.view, &mut self.session.history_show_runtime)
+            {
+                if ui.checkbox(show_runtime, "Show runtime changes").changed() {
+                    self.backup_history.show_runtime = *show_runtime;
+                    *section = None;
+                    self.refresh();
+                }
+            }
             if self.view != View::ManageSensors {
                 self.filters(ui, focus_filter);
             }
@@ -1150,6 +1194,15 @@ impl eframe::App for Desktop {
                         });
                 }
             });
+        if let Some(pair) = self.backup_history.show(ui.ctx(), frame) {
+            if self.confirm_discard(frame) {
+                let result = self.open_history_pair(pair);
+                if let Err(error) = result {
+                    self.backup_history.report(error);
+                    ui.ctx().request_repaint();
+                }
+            }
+        }
         if let Some(response) = ui
             .memory(|m| m.focused())
             .and_then(|id| ui.ctx().read_response(id))

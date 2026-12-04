@@ -1,4 +1,4 @@
-//! X20 Pro AW RF module records in model format 0.1.37.
+//! RF module records in model format 0.1.37.
 use super::legacy::Cursor;
 use super::prefix::{byte, enumeration, expected, fixed, source};
 use super::{Field, Result, Value};
@@ -11,6 +11,7 @@ pub(crate) fn module_name(kind: u8) -> Option<&'static str> {
         7 => "R9M Lite Pro ACCESS",
         10 => "Twin Lite Pro",
         11 => "X20 Pro AW internal module",
+        12 => "X20RS internal module",
         13 => "PPM",
         18 => "SBUS",
         _ => return None,
@@ -108,7 +109,7 @@ pub(crate) fn decode(c: &mut Cursor<'_>, fields: &mut Vec<Field>) -> Result<()> 
         // The JSON oracle materializes three radio bands for every module.
         // The original file stores only the bands assigned to that module.
         let bands: &[u8] = match kind {
-            11 => &[0, 1, 2],
+            11 | 12 => &[0, 1, 2],
             10 => &[0, 2],
             _ => &[0],
         };

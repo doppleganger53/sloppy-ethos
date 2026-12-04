@@ -1,6 +1,7 @@
 """Exercise the packaged default Inspector through Windows UI Automation and real file dialogs."""
 
 import argparse
+from binascii import crc_hqx
 from contextlib import contextmanager
 import ctypes
 import json
@@ -10,6 +11,7 @@ import shutil
 import subprocess
 import tempfile
 from time import monotonic, sleep
+from zipfile import ZIP_DEFLATED, ZipFile
 
 # Use physical coordinates for the window-sized screenshot on a scaled display.
 ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
@@ -352,6 +354,88 @@ def ambiguous_workflow(gui, package, scratch):
     print("Ambiguous matches, identical files and recovery from an unsupported file passed.", flush=True)
 
 
+def history_workflow(gui, before, after, scratch):
+    root = scratch / "season-backups"
+    weekly = root / "weeklies"
+    weekly.mkdir(parents=True)
+    older, recent = before.read_bytes(), after.read_bytes()
+    runtime = bytearray(recent)
+    elapsed = int.from_bytes(recent[-4:], "little") ^ 1
+    runtime[-4:] = elapsed.to_bytes(4, "little")
+    runtime[14:16] = crc_hqx(runtime[16:], 0).to_bytes(2, "little")
+    first_zip = weekly / "ETHOS_20260601-2004.zip"
+    with ZipFile(first_zip, "w", compression=ZIP_DEFLATED) as archive:
+        archive.writestr("models/older-candidate.bin", older)
+        archive.writestr("models/spare-candidate.bin", older)
+    loose = weekly / "2026-06-02/radio/models/airframe.bin"
+    loose.parent.mkdir(parents=True)
+    loose.write_bytes(recent)
+    last_zip = weekly / "ETHOS_202606031019_7DD8.zip"
+    with ZipFile(last_zip, "w", compression=ZIP_DEFLATED) as archive:
+        archive.writestr("radio/models/airframe.bin", runtime)
+    originals = {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+    gui.press("Backup history…")
+    gui.press("Choose backups folder…")
+    select_file_dialog(gui.win32, "Choose the root folder of your ETHOS backups", root)
+    gui.shown("Confirm model matches")
+    gui.containing("spare-candidate.bin")
+    first_pair = "2026-06-01 20:04:00 → 2026-06-02"
+    assert not gui.find(f"Open {first_pair}")
+    gui.press(gui.containing("older-candidate.bin"))
+    gui.press(f"Open {first_pair}")
+    gui.press(THROTTLE)
+    gui.shown(f"{first_zip.name} · models/older-candidate.bin")
+    gui.shown(loose.name)
+    gui.shown(f"Backup history · {first_pair} · Read only")
+    assert not gui.find("Manage sensors").CurrentIsEnabled
+    assert not gui.find("Stage change")
+    assert not gui.find("Show in Manage sensors")
+    gui.press("Dependencies")
+    gui.shown("Referenced by")
+    gui.press("Close")
+    gui.press("Model settings")
+    gui.set_text("Filter", "application_id")
+    field = gui.containing("Field: telemetry.sensors[0].application_id", "Read only")
+    gui.press(field)
+    gui.shown("Read only")
+
+    gui.press("Backup history…")
+    gui.press("Open 2026-06-02 → 2026-06-03 10:19:00")
+    gui.shown(f"{last_zip.name} · radio/models/airframe.bin")
+    gui.shown("No decoded differences.")
+    gui.press("Show runtime changes", "{SPACE}")
+    gui.containing("Field: model.runtime", f"Current model: {elapsed}", "Change: Changed")
+    gui.press("Show runtime changes", "{SPACE}")
+    gui.shown("No decoded differences.")
+    assert {path: path.read_bytes() for path in root.rglob("*") if path.is_file()} == originals
+    print("Backup history confirmed an ambiguous ZIP member and compared archived and loose models without modifying any backup.", flush=True)
+
+
+def read_only_board_workflow(gui, before, after, scratch):
+    backups = []
+    for source in (before, after):
+        path = scratch / f"x20rs-{source.name}"
+        model = bytearray(source.read_bytes())
+        model[12:14] = (0x1581).to_bytes(2, "little")
+        path.write_bytes(model)
+        backups.append(path)
+    earlier, current = backups
+    gui.shortcut_dialog("^o", OPEN, current)
+    gui.shown("This model opens in read-only mode.")
+    assert not gui.find("Manage sensors").CurrentIsEnabled
+    assert not gui.find("Preview edits").CurrentIsEnabled
+    gui.shortcut_dialog("^b", COMPARE, earlier)
+    gui.press(THROTTLE)
+    assert not gui.find("Stage change")
+    assert not gui.find("Show in Manage sensors")
+    gui.focus(THROTTLE)
+    gui.keys("+{F10}")
+    gui.shown("Referenced by")
+    gui.press("Close")
+    print("Direct synthetic X20RS models retained comparison and dependency inspection in read-only mode.", flush=True)
+
+
 def compare_sizes(exe, scratch, env, before, after, evidence):
     if evidence:
         with launch(exe, scratch, {**env, "__COMPAT_LAYER": "DPIUNAWARE"}, [before, after]) as normal:
@@ -412,6 +496,8 @@ def main():
             dependency_workflow(gui, package)
             moved_sensor_workflow(gui, package, after, scratch)
             ambiguous_workflow(gui, package, scratch)
+            history_workflow(gui, before, after, scratch)
+            read_only_board_workflow(gui, before, after, scratch)
         compare_sizes(exe, scratch, env, before, after, evidence)
     print("Packaged default Inspector smoke passed.")
 

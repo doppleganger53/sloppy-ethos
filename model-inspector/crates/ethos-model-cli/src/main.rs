@@ -1,7 +1,8 @@
 use clap::{Args, Parser, Subcommand};
-use ethos_model::{compare, Edit, Error, Model, Result};
+use ethos_model::timeline::{BackupHistory, MatchStatus};
+use ethos_model::{compare, Difference, Edit, Error, Model, Result};
 use serde_json::json;
-use std::{path::PathBuf, process::ExitCode};
+use std::{collections::BTreeMap, path::PathBuf, process::ExitCode};
 
 #[derive(Parser)]
 #[command(
@@ -28,6 +29,20 @@ enum Command {
     Diff {
         before: PathBuf,
         after: PathBuf,
+    },
+    /// Compare a model across dated backup folders and ZIP archives.
+    Timeline {
+        /// Folder containing dated backup folders or ZIP archives.
+        backups_root: PathBuf,
+        /// Internal model name, filename, path, or archive.zip::models/file.bin.
+        #[arg(long, value_name = "NAME_OR_FILE")]
+        model: String,
+        /// Include stored model runtime changes.
+        #[arg(long)]
+        include_runtime: bool,
+        /// Confirm a match using the displayed zero-based snapshot and model indices.
+        #[arg(long, value_name = "SNAPSHOT_INDEX=MODEL_INDEX", value_parser = parse_selection)]
+        select: Vec<(usize, usize)>,
     },
     Preview {
         file: PathBuf,
@@ -84,6 +99,16 @@ fn parse_edit(s: &str) -> std::result::Result<Edit, String> {
         application_id: id(app, 4)?,
     })
 }
+
+fn parse_selection(s: &str) -> std::result::Result<(usize, usize), String> {
+    let message = "expected zero-based indices as SNAPSHOT_INDEX=MODEL_INDEX, e.g. 2=0";
+    let (snapshot, model) = s.split_once('=').ok_or(message)?;
+    Ok((
+        snapshot.parse().map_err(|_| message)?,
+        model.parse().map_err(|_| message)?,
+    ))
+}
+
 fn run(opts: Options) -> Result<()> {
     let structured = opts.json;
     match opts.command {
@@ -157,17 +182,16 @@ fn run(opts: Options) -> Result<()> {
                     println!("No stored differences.");
                 }
                 for d in ds {
-                    println!(
-                        "{}  {}  {}  {} -> {}",
-                        d.section,
-                        d.kind,
-                        d.path,
-                        d.before.as_deref().unwrap_or("--"),
-                        d.after.as_deref().unwrap_or("--")
-                    );
+                    print_difference("", &d);
                 }
             }
         }
+        Command::Timeline {
+            backups_root,
+            model,
+            include_runtime,
+            select,
+        } => timeline(backups_root, &model, include_runtime, select, structured)?,
         Command::Preview { file, edits } => change(file, None, edits, structured)?,
         Command::Repair {
             file,
@@ -193,6 +217,104 @@ fn run(opts: Options) -> Result<()> {
     }
     Ok(())
 }
+
+fn print_difference(indent: &str, d: &Difference) {
+    println!(
+        "{indent}{}  {}  {}  {} -> {}",
+        d.section,
+        d.kind,
+        d.path,
+        d.before.as_deref().unwrap_or("--"),
+        d.after.as_deref().unwrap_or("--")
+    );
+}
+
+fn timeline(
+    root: PathBuf,
+    model: &str,
+    include_runtime: bool,
+    select: Vec<(usize, usize)>,
+    structured: bool,
+) -> Result<()> {
+    let mut selections = BTreeMap::new();
+    for (snapshot, model) in select {
+        if selections.insert(snapshot, model).is_some() {
+            return Err(Error::Invalid(format!(
+                "supply only one --select per snapshot (repeated index {snapshot})"
+            )));
+        }
+    }
+    let root = std::path::absolute(root)?;
+    let history = BackupHistory::scan(&root)?;
+    let timeline = history.trace(model, &selections, include_runtime)?;
+    if structured {
+        let output = serde_json::to_string(&timeline)
+            .map_err(|e| Error::Invalid(format!("could not serialize timeline: {e}")))?;
+        println!("{output}");
+        return Ok(());
+    }
+    for warning in &timeline.warnings {
+        eprintln!("Warning: {warning}");
+    }
+    for snapshot in &timeline.snapshots {
+        let date = &snapshot.date;
+        let source = snapshot
+            .directory
+            .strip_prefix(&root)
+            .unwrap_or(&snapshot.directory);
+        match snapshot.status {
+            MatchStatus::Matched => {
+                if let Some(model) = &snapshot.model {
+                    println!("{date}  {}  ({})", model.name, model.label_under(&root));
+                }
+            }
+            MatchStatus::Ambiguous => {
+                println!("{date}  Ambiguous match ({})", source.display());
+                for candidate in &snapshot.candidates {
+                    println!(
+                        "  --select {}={}  {}  ({}) [{}]",
+                        snapshot.snapshot_index,
+                        candidate.model_index,
+                        candidate.model.name,
+                        candidate.model.label_under(&root),
+                        candidate.evidence.join(", ")
+                    );
+                }
+            }
+            MatchStatus::Missing => {
+                println!("{date}  No matching model ({})", source.display());
+            }
+        }
+    }
+    if timeline.changes.is_empty() {
+        println!("No adjacent matched backups to compare.");
+    }
+    for change in &timeline.changes {
+        println!();
+        println!("{} -> {}", change.earlier_date, change.later_date);
+        if change.earlier_date == change.later_date {
+            println!(
+                "  {} -> {}",
+                change.earlier.label_under(&root),
+                change.later.label_under(&root)
+            );
+        }
+        if change.differences.is_empty() {
+            println!("  No visible setting changes.");
+        }
+        for difference in &change.differences {
+            print_difference("  ", difference);
+        }
+        if change.hidden_runtime > 0 {
+            println!(
+                "  {} runtime differences hidden. Use --include-runtime to show them.",
+                change.hidden_runtime
+            );
+        }
+    }
+    Ok(())
+}
+
 fn change(file: PathBuf, output: Option<PathBuf>, edits: Changes, structured: bool) -> Result<()> {
     if edits.sensors.is_empty() {
         return Err(Error::Invalid("supply at least one --set".into()));

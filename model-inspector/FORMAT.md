@@ -41,6 +41,10 @@ On all four additional categories the native Windows CLI repaired the selected `
 
 **Fresh Multi wizard results.** Independent wizard initializations produced `01`, `87` and `DF` in the byte containing the throttle-cut sticky flag. Bit 0 remained set. Ordinary 1.6.8 reopen/resave and actual standalone repairs preserved the complete source byte. Snapshot SHA-256 values identify the captured files. Across fresh builds, the checker reports the observed values and offsets and allows only the high bits at that public fixture's measured offset and its CRC to differ. Both sides of a Multi sensor pair must retain the entire byte from that run's stock file. Other fixtures require byte-identical replay. [Replay checker](fixtures/verify-replay.cjs)
 
+## X20RS read-only comparison
+
+Format `0.1.37` X20RS models use board word `0x1581`. A stock ETHOS 1.6.8 X20RS FCC save verifies that internal RF module type 12 has three stored band records. The codec decodes verified fields and reports unsupported variants with their offsets, preserving the rest as opaque bytes. Older format versions are unsupported. Editing remains available for the previously verified X20 Pro AW models.
+
 ## Fields and experiment coverage
 
 | File structure | Verified with | Observations |

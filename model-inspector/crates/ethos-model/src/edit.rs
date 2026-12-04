@@ -69,6 +69,7 @@ impl Model {
 
     /// Save an already decoded model with the usual read-back and no-clobber checks.
     pub fn save_decoded_copy(&self, path: &Path) -> Result<()> {
+        self.require_edit_support()?;
         Self::persist_copy(path, &self.bytes)
     }
     pub fn save_copy(&self, path: &Path, edits: &[Edit]) -> Result<()> {
@@ -107,6 +108,7 @@ impl Model {
         edits: &[Edit],
         strict_keys: bool,
     ) -> Result<(Vec<u8>, Vec<Change>, Vec<String>)> {
+        self.require_edit_support()?;
         let mut final_sensors = self.sensors.clone();
         let mut seen = BTreeSet::new();
         let mut patches = Vec::new();

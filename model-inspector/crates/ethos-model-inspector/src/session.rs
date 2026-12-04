@@ -1,4 +1,5 @@
 use crate::sensor_table::SensorOrder;
+use ethos_model::timeline::{is_derived_header_difference, is_runtime_difference, BackupModel};
 use ethos_model::{
     compare, Change, Dependencies, DiffKind, Difference, Edit, Field, Model, SensorCopy,
     SensorDraft, Value,
@@ -67,6 +68,7 @@ fn sensor_id_path(path: &str) -> Option<(usize, bool)> {
 
 pub struct OpenModel {
     pub path: PathBuf,
+    pub archive_member: Option<String>,
     pub model: Model,
     pub fields: Vec<Field>,
 }
@@ -74,13 +76,27 @@ pub struct OpenModel {
 impl OpenModel {
     fn load(path: &Path) -> Result<Self, String> {
         let model = Model::open(path).map_err(|e| e.to_string())?;
+        Ok(Self::new(path.into(), None, model))
+    }
+
+    fn load_history(source: &BackupModel) -> Result<Self, String> {
+        let model = source.open().map_err(|e| e.to_string())?;
+        Ok(Self::new(
+            source.path.clone(),
+            source.archive_member.clone(),
+            model,
+        ))
+    }
+
+    fn new(path: PathBuf, archive_member: Option<String>, model: Model) -> Self {
         let mut fields = model.fields();
         fields.sort_by_key(|f| menu_rank(&f.section));
-        Ok(Self {
-            path: path.into(),
+        Self {
+            path,
+            archive_member,
             model,
             fields,
-        })
+        }
     }
 }
 
@@ -199,6 +215,7 @@ pub struct Session {
     pub current: Option<OpenModel>,
     pub backup: Option<OpenModel>,
     differences: Vec<Difference>,
+    pub history_show_runtime: Option<bool>,
     pending: BTreeMap<usize, Edit>,
     original: Option<Model>,
     structural_changes: Vec<Change>,
@@ -210,6 +227,14 @@ pub struct Session {
 }
 
 impl Session {
+    pub fn can_edit(&self) -> bool {
+        self.history_show_runtime.is_none()
+            && self
+                .current
+                .as_ref()
+                .is_some_and(|current| current.model.supports_edits())
+    }
+
     pub fn warnings(&self) -> Vec<String> {
         [
             ("Current", self.current.as_ref()),
@@ -229,6 +254,11 @@ impl Session {
     pub fn open(&mut self, current: &Path, backup: Option<&Path>) -> Result<(), String> {
         let current = OpenModel::load(current)?;
         let backup = backup.map(OpenModel::load).transpose()?;
+        self.set_models(current, backup);
+        Ok(())
+    }
+
+    fn set_models(&mut self, current: OpenModel, backup: Option<OpenModel>) {
         let differences = backup
             .as_ref()
             .map(|old| ordered_diff(&old.model, &current.model))
@@ -239,7 +269,28 @@ impl Session {
             differences,
             ..Self::default()
         };
+    }
+
+    pub fn open_history_pair(
+        &mut self,
+        earlier: &BackupModel,
+        later: &BackupModel,
+        show_runtime: bool,
+    ) -> Result<(), String> {
+        let earlier = OpenModel::load_history(earlier)?;
+        let later = OpenModel::load_history(later)?;
+        self.set_models(later, Some(earlier));
+        self.history_show_runtime = Some(show_runtime);
         Ok(())
+    }
+
+    fn visible_differences(&self) -> impl Iterator<Item = &Difference> {
+        self.differences.iter().filter(|difference| {
+            self.history_show_runtime.is_none_or(|show_runtime| {
+                !is_derived_header_difference(difference)
+                    && (show_runtime || !is_runtime_difference(difference))
+            })
+        })
     }
 
     pub fn compare_backup(&mut self, path: &Path) -> Result<(), String> {
@@ -261,7 +312,7 @@ impl Session {
             }
         };
         if diff {
-            for d in &self.differences {
+            for d in self.visible_differences() {
                 add(&d.section);
             }
         } else if let Some(current) = &self.current {
@@ -287,7 +338,7 @@ impl Session {
                             f.path.clone(),
                             f.value.clone(),
                             format!("{}..{}", f.range.start, f.range.end),
-                            if f.editable {
+                            if f.editable && self.can_edit() {
                                 "Editable"
                             } else if f.is_opaque() {
                                 "Opaque"
@@ -304,8 +355,7 @@ impl Session {
                 })
                 .collect(),
             View::Differences(section) => self
-                .differences
-                .iter()
+                .visible_differences()
                 .filter(|d| section.as_ref().is_none_or(|s| s == &d.section))
                 .map(|d| {
                     let mut row = Row::new(
@@ -561,7 +611,7 @@ impl Session {
             return None;
         }
         let path = diff.current_field.as_ref()?;
-        if diff.kind == DiffKind::Changed {
+        if self.can_edit() && diff.kind == DiffKind::Changed {
             if let Some((slot, _)) = sensor_id_path(path) {
                 if self.field(path).is_some_and(|field| field.editable) {
                     return Some(Target::Sensor(slot));
@@ -713,7 +763,7 @@ impl Session {
             .iter()
             .find(|f| f.path == path)
     }
-    pub fn field_help(field: &Field) -> String {
+    pub fn field_help(&self, field: &Field) -> String {
         let mut parts = Vec::new();
         if let Value::Enum { raw, label } = &field.typed {
             parts.push(format!(
@@ -728,6 +778,7 @@ impl Session {
             parts.push("Firmware default".to_owned());
         }
         match sensor_id_path(&field.path) {
+            _ if !self.can_edit() => parts.push("Read only".to_owned()),
             Some((_, _)) if field.editable => {
                 parts.push("Edit Physical/Application ID in Manage sensors".to_owned());
             }
@@ -1211,6 +1262,33 @@ mod tests {
     }
 
     #[test]
+    fn history_difference_keeps_the_current_field_as_a_read_only_dependency_target() {
+        let mut session = Session::default();
+        session
+            .open(
+                &fixture("throttle-after.bin"),
+                Some(&fixture("throttle-before.bin")),
+            )
+            .unwrap();
+        session.history_show_runtime = Some(false);
+        assert!(!session.can_edit());
+        let rows = session.rows(
+            &View::Differences(None),
+            "Throttle amps [slot 0].application_id",
+        );
+        assert_eq!(rows.len(), 1);
+        let target = rows[0].target.as_ref().unwrap();
+        assert_eq!(
+            target,
+            &Target::Field("telemetry.sensors[0].application_id".into())
+        );
+        assert_eq!(
+            session.dependencies(target).unwrap().0,
+            "telemetry.sensors[0]"
+        );
+    }
+
+    #[test]
     fn invalid_new_sensor_leaves_no_staged_draft_and_edit_promotes_the_same_draft() {
         let mut session = Session::default();
         session
@@ -1545,10 +1623,10 @@ mod tests {
         assert_eq!(access_of("rf.modules[0].failsafe_mode"), "Unresolved enum");
         assert_eq!(access_of("model.type"), "Read only");
 
-        let opaque_help = Session::field_help(session.field("model.airframe_options").unwrap());
+        let opaque_help = session.field_help(session.field("model.airframe_options").unwrap());
         assert!(opaque_help.contains("Opaque region"), "{opaque_help}");
         let unresolved_help =
-            Session::field_help(session.field("rf.modules[0].failsafe_mode").unwrap());
+            session.field_help(session.field("rf.modules[0].failsafe_mode").unwrap());
         assert!(
             unresolved_help.contains("Stored enum 0 (unresolved)"),
             "{unresolved_help}"
