@@ -9,7 +9,6 @@ description = "Native Windows desktop inspector for ETHOS model backups"
 ethos-model = { path = "../ethos-model" }
 
 [target.'cfg(windows)'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow"] }
+rfd = { version = "0.18", default-features = false }
 ethos-model-validation = { path = "../ethos-model-validation" }
-serde_json.workspace = true
-native-windows-gui = { version = "1.0.13", default-features = false, features = ["cursor", "file-dialog", "high-dpi", "image-list", "list-view", "menu", "notice", "textbox", "tree-view"] }
-windows-sys = { version = "0.61", features = ["Win32_UI_Controls", "Win32_UI_WindowsAndMessaging"] }

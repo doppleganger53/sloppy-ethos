@@ -27,6 +27,10 @@ pub struct Difference {
     pub kind: DiffKind,
     pub before: Option<String>,
     pub after: Option<String>,
+    /// Decoded field in the current model for a matched pair. The display path
+    /// uses the backup sensor's label and slot, which can differ after a move.
+    #[serde(skip)]
+    pub current_field: Option<String>,
 }
 impl Difference {
     fn new(
@@ -42,6 +46,7 @@ impl Difference {
             kind,
             before,
             after,
+            current_field: None,
         }
     }
 }
@@ -287,7 +292,8 @@ fn diff_fields(
         let path = format!("{prefix}{leaf}");
         match (left.get(leaf), right.get(leaf)) {
             (Some(x), Some(y)) => {
-                if let Some(diff) = field_diff(a, b, x, y, &path) {
+                if let Some(mut diff) = field_diff(a, b, x, y, &path) {
+                    diff.current_field = Some(y.path.clone());
                     out.push(diff);
                 }
             }

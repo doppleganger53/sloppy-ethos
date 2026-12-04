@@ -138,6 +138,10 @@ fn a_rename_requires_a_unique_unchanged_key_across_both_complete_models() {
     assert!(rows[0].path.ends_with(".name"));
     assert_eq!(rows[0].before.as_deref(), Some("Throttle amps"));
     assert_eq!(rows[0].after.as_deref(), Some("Current probe"));
+    assert_eq!(
+        rows[0].current_field.as_deref(),
+        Some("telemetry.sensors[0].name")
+    );
 
     // The untouched label has already been paired. It still makes this full key ambiguous.
     let other = renamed_record(&source, "Existing twin");
@@ -148,7 +152,9 @@ fn a_rename_requires_a_unique_unchanged_key_across_both_complete_models() {
     ] {
         let delta = compare(&before, &after);
         assert!(
-            delta.iter().any(|d| d.kind == DiffKind::Ambiguous),
+            delta
+                .iter()
+                .any(|d| d.kind == DiffKind::Ambiguous && d.current_field.is_none()),
             "{delta:?}"
         );
         assert!(!delta

@@ -61,12 +61,19 @@ jobs:
         with:
           name: ethos-model-inspector-windows-x64
           path: download
-      - name: Open and repair using the unpacked executables
+      - name: Provide software OpenGL on the hosted Windows runner
+        uses: ssciwr/setup-mesa-dist-win@2dfeaebfa514f74c2b8cd8d27108c31486d33e72 # v3.0.0
+        with:
+          version: '26.0.3'
+      - name: Unpack the desktop ZIP and install Windows automation tools
         shell: pwsh
         run: |
           Expand-Archive -LiteralPath (Get-ChildItem download/*.zip).FullName -DestinationPath 'Portable Inspector'
           python -m pip install pywinauto==0.6.9
-          python model-inspector/packaging/smoke.py 'Portable Inspector' 'Portable Inspector/examples'
+      - name: Verify the packaged egui comparison and repair flow
+        run: python model-inspector/packaging/egui_smoke.py 'Portable Inspector' 'Portable Inspector/examples'
+      - name: Verify the packaged advanced sensor tools
+        run: python model-inspector/packaging/smoke.py 'Portable Inspector' 'Portable Inspector/examples'
 
   firmware:
     if: github.event_name == 'workflow_dispatch' && inputs.firmware

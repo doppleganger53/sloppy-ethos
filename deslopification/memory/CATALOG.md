@@ -15,17 +15,17 @@ Pre-optimization baseline (before Issue #16 on 2026-02-26):
 
 Current snapshot (auto-generated, excludes `CATALOG.md`):
 
-- Files: 152
-- Total size: 289,534 bytes
-- Total lines: 7,319
+- Files: 154
+- Total size: 292,496 bytes
+- Total lines: 7,361
 - Distribution by artifact:
-  - session notes: 142
+  - session notes: 144
   - handoff/restart notes: 3
   - reference notes: 6
   - summary notes: 1
 
 - Distribution by scope:
-  - 86 -- repo ( Repository workflow, release, docs, testing, prompts, and metadata )
+  - 88 -- repo ( Repository workflow, release, docs, testing, prompts, and metadata )
   - 21 -- ethos-platform ( Reusable Ethos runtime, API, simulator, and environment knowledge )
   - 17 -- memory ( Memory organization references and preserved state snapshots. / Memory system structure and retrieval policy )
   - 17 -- sensorlist ( SensorList-specific behavior, release history, and operating notes )
@@ -34,7 +34,7 @@ Current snapshot (auto-generated, excludes `CATALOG.md`):
   - 3 -- handoff ( Session continuity and restart handoffs )
 
 - Distribution by concern:
-  - 38 -- implementation
+  - 40 -- implementation
   - 30 -- workflow
   - 22 -- testing
   - 17 -- build
@@ -226,3 +226,5 @@ Current snapshot (auto-generated, excludes `CATALOG.md`):
 | 2026-11-27 | reference | ethos-platform | implementation | [notes/reference/ethos-platform/SESSION_NOTES_2026-11-27_SENSOR_DEPENDENCIES.md](notes/reference/ethos-platform/SESSION_NOTES_2026-11-27_SENSOR_DEPENDENCIES.md) | # Session Notes 2026-11-27 - ETHOS sensor dependencies and collection changes |
 | 2026-11-27 | reference | ethos-platform | testing | [notes/reference/ethos-platform/SESSION_NOTES_2026-11-27_X20PROAW_MODEL_FIXTURES.md](notes/reference/ethos-platform/SESSION_NOTES_2026-11-27_X20PROAW_MODEL_FIXTURES.md) | # Session Notes 2026-11-27 - Generate and validate X20 Pro AW legacy models |
 | 2026-11-30 | session | ethos-platform | implementation | [notes/session/ethos-platform/SESSION_NOTES_2026-11-30_ISSUE_128_MODEL_STRUCTURES.md](notes/session/ethos-platform/SESSION_NOTES_2026-11-30_ISSUE_128_MODEL_STRUCTURES.md) | # Session Notes 2026-11-30 - Issue #128 ETHOS 0.1.37 Model Structure and Enum Decoding |
+| 2026-12-01 | session | repo | implementation | [notes/session/repo/SESSION_NOTES_2026-12-01_ISSUE_146_INSPECTOR_UI.md](notes/session/repo/SESSION_NOTES_2026-12-01_ISSUE_146_INSPECTOR_UI.md) | # Session notes 2026-12-01 — Windows Inspector UI choice |
+| 2026-12-01 | session | repo | implementation | [notes/session/repo/SESSION_NOTES_2026-12-01_ISSUE_147_EGUI_INSPECTOR.md](notes/session/repo/SESSION_NOTES_2026-12-01_ISSUE_147_EGUI_INSPECTOR.md) | # Session notes 2026-12-01 — egui desktop delivery |
