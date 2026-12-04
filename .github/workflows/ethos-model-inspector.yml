@@ -28,7 +28,7 @@ jobs:
       run:
         working-directory: model-inspector
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Verify Rust formatting
@@ -41,7 +41,7 @@ jobs:
         run: python -m unittest discover -s packaging -p test_prepare_release.py
       - name: Build desktop package
         run: ./packaging/build.ps1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ethos-model-inspector-windows-x64
           path: model-inspector/target/package/*.zip
@@ -51,13 +51,13 @@ jobs:
     needs: windows
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: |
             model-inspector/fixtures
             model-inspector/packaging
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: ethos-model-inspector-windows-x64
           path: download
@@ -79,10 +79,10 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.firmware
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
       - name: Run same-format and conversion read-backs
@@ -116,11 +116,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: model-inspector/packaging
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: ethos-model-inspector-windows-x64
           path: download
@@ -138,7 +138,7 @@ jobs:
       run:
         working-directory: model-inspector
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Exercise portable codec and CLI
