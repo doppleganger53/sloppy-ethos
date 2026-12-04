@@ -131,6 +131,7 @@ impl Model {
     }
 
     pub fn copy_sensor(&self, slot: usize) -> Result<SensorCopy> {
+        self.require_edit_support()?;
         let path = format!("{SENSORS}[{slot}]");
         let record = self
             .records
@@ -163,10 +164,12 @@ impl Model {
     }
 
     pub fn append_sensor(&self, draft: &SensorDraft) -> Result<Self> {
+        self.require_edit_support()?;
         self.append_sensor_record(&draft.encode()?)
     }
 
     pub fn paste_sensor(&self, sensor: &SensorCopy) -> Result<Self> {
+        self.require_edit_support()?;
         for (path, expected) in &sensor.targets {
             if self.copied_target(path) != Some(expected) {
                 return Err(Error::Invalid(format!(

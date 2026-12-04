@@ -1,4 +1,4 @@
-use ethos_model::{crc16, Edit, Field, Model, Value};
+use ethos_model::{compare, crc16, Edit, Field, Model, SensorDraft, Value};
 use std::{fs, path::Path};
 
 fn fixture(name: &str) -> Vec<u8> {
@@ -14,6 +14,74 @@ fn field<'a>(fields: &'a [Field], path: &str) -> &'a Field {
         .iter()
         .find(|f| f.path == path)
         .unwrap_or_else(|| panic!("missing {path}"))
+}
+
+#[test]
+fn x20rs_models_decode_the_internal_module_and_compare_telemetry_read_only() {
+    let as_x20rs = |fixture_name| {
+        let mut bytes = fixture(fixture_name);
+        let source = Model::parse(&bytes).unwrap();
+        let module = source.field("rf.modules[0].type").unwrap().range.start;
+        bytes[module] = 12;
+        bytes[12..14].copy_from_slice(&0x1581u16.to_le_bytes());
+        let crc = crc16(&bytes[16..]);
+        bytes[14..16].copy_from_slice(&crc.to_le_bytes());
+        Model::parse(&bytes).unwrap()
+    };
+    let before = as_x20rs("throttle-before");
+    let after = as_x20rs("throttle-after");
+    assert_eq!(before.field("header.board").unwrap().value, "X20RS (1581)");
+    assert_eq!(
+        before.field("rf.modules[0].type").unwrap().value,
+        "X20RS internal module"
+    );
+    assert!(before.field("rf.modules[0].bands[2].power").is_some());
+    assert!(before.warnings().is_empty());
+    assert!(!before.supports_edits());
+    assert!(before.fields().iter().all(|field| !field.editable));
+    let sensor_changes = compare(&before, &after)
+        .into_iter()
+        .filter(|difference| difference.path.ends_with(".application_id"))
+        .collect::<Vec<_>>();
+    assert_eq!(sensor_changes.len(), 4);
+    assert!(sensor_changes.iter().all(|difference| {
+        difference.before.as_deref() == Some("6803") && difference.after.as_deref() == Some("6802")
+    }));
+
+    let directory = tempfile::tempdir().unwrap();
+    let target = directory.path().join("must-stay-absent.bin");
+    let edits = [Edit {
+        slot: 0,
+        physical_id: Some(5),
+        application_id: None,
+    }];
+    let added = SensorDraft {
+        values: ["Added", "0", "1", "0", "0", "05", "6803"].map(str::to_string),
+    };
+    let aw = Model::parse(&fixture("throttle-before")).unwrap();
+    assert!(aw.supports_edits());
+    let copied = aw.copy_sensor(0).unwrap();
+    let errors = [
+        before.preview(&edits).unwrap_err(),
+        before.save_copy(&target, &edits).unwrap_err(),
+        before.save_decoded_copy(&target).unwrap_err(),
+        before.append_sensor(&added).unwrap_err(),
+        before.paste_sensor(&copied).unwrap_err(),
+        before
+            .delete_sensors_with_override(&[0], true, true)
+            .unwrap_err(),
+    ];
+    assert!(errors
+        .iter()
+        .all(|error| error.to_string().contains("read-only")));
+    assert!(!target.exists());
+
+    let mut legacy = before.to_bytes();
+    legacy[7] = 35;
+    assert!(Model::parse(&legacy)
+        .unwrap_err()
+        .to_string()
+        .contains("header.format: unsupported 0.1.35"));
 }
 
 #[test]

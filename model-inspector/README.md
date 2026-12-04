@@ -19,6 +19,12 @@ The ID shown by the backup is a comparison value. Choose repair values from your
 
 Use Tab to reach a result and the up and down arrows to move between rows. For an object with decoded dependencies, choose **Dependencies** or press Shift+F10 on its row. **Referenced by** shows what relies on the object. Select a link to follow it, **Back** to retrace it, or **Close** to return to the result.
 
+## Browse dated model backups
+
+1. Open **Backup history…** and choose the folder containing your dated backups. Use loose backup folders, ETHOS ZIP archives, or both. The inspector reads models under `models/` inside each ZIP, including `radio/models/`, directly into memory. It skips scripts-only archives. Both `ETHOS_20260506-1430.zip` and `ETHOS_202605061430_A1B2.zip` sort by the date and time in the filename. Loose folders use year-first dates such as `2026-05-06`, `20260506`, or `2026/05/06`. Backups with the same date and time sort by path.
+2. Choose a starting backup and model. The inspector follows the model across filenames, stored model names and telemetry key fingerprints. If it finds competing matches, choose the correct file under **Confirm model matches**. A missing or unresolved snapshot breaks the adjacent comparison.
+3. Select a date pair to open **Differences** in read-only mode. Turn on **Show runtime changes** to include the model runtime counter. Backup sources stay untouched.
+
 ## Manage telemetry sensors
 
 Choose **Manage sensors** to work on the open model. Its checkboxes, clipboard and edits stay in the same window as **Differences** and **Preview edits**. To start in this view directly, launch `ethos-model-inspector.exe --advanced` with a current file or the usual backup/current pair.
@@ -49,10 +55,11 @@ After saving, reopen the copy to review its sensors and references. If edits lea
 | --- | --- |
 | Windows x64 | Native desktop browser, diff, telemetry ID staging and copy export |
 | FrSky X20 Pro AW FCC, format `0.1.37` (ETHOS `1.6.8`) | Read-first inspection, diff, and dependency analysis across Plane, Glider, Helicopter, Multi and Other; offline repair of existing S.Port Physical/Application IDs and S.Port sensor management |
+| FrSky X20RS, format `0.1.37` | Read-only inspection and backup comparison of decoded settings. The Inspector warns when a variant leaves part of a model opaque. |
 | Non-telemetry settings | Read-only decoding and byte inspection; edit natively in ETHOS or the simulator (see [redundancy review](docs/REDUNDANCY_REVIEW.md)) |
 | Existing S.Port telemetry | Physical IDs `00–1B`. The inspector displays the verified Application ID range for the selected XACT sensor and displays each field's edit capability. |
 | Optional simulator read-back | ETHOS `1.6.8` preserves `0.1.37`. Format compatibility focuses on `1.6.8` / `0.1.37` first before expanding to `26.x+`. |
-| Other model boards or formats | The inspector reports the unsupported target when opening it |
+| Other model boards or formats, including versions older than `0.1.37` | The Inspector reports them as unsupported. Backup history lists them under **Backup warnings**. |
 | Physical radio | Hardware verification is pending |
 
 Opaque sections are available in the byte inspector.
@@ -70,9 +77,12 @@ The ZIP also includes **ethos-model.exe**. These examples inspect, compare a bac
 ```powershell
 .\ethos-model.exe inspect current.bin
 .\ethos-model.exe diff backup.bin current.bin --json
+.\ethos-model.exe timeline C:\Backups --model "My Glider" --json
 .\ethos-model.exe preview current.bin --set 2:-:6803
 .\ethos-model.exe repair current.bin --output repaired.bin --set 2:-:6803
 ```
+
+For a timeline, `--model` also accepts a filename or a path to a specific backup file. Use a selector like `ETHOS_202605061430_A1B2.zip::radio/models/Glider/MyGlider.bin` to start from a particular ZIP member. JSON reports the archive as `path` and the file inside it as `archive_member`. Omit `--json` for a readable report. Use `--include-runtime` to include the runtime counter. When the report lists ambiguous candidates, pass the displayed `--select` value, for example `--select 1=0`. These zero-based indices identify a snapshot and one of its model files. Repeat the option to confirm additional dates.
 
 ## Build and verify from source
 

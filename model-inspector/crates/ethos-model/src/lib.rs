@@ -10,6 +10,7 @@ mod radio;
 mod sections_after;
 mod sensor_edit;
 mod sport_catalog;
+pub mod timeline;
 mod trainer;
 mod trims;
 mod variables;
@@ -197,6 +198,7 @@ impl Sensor {
 #[derive(Clone, Debug)]
 pub struct Model {
     bytes: Vec<u8>,
+    board: u16,
     sensors: Vec<Sensor>,
     curve_ranges: Vec<Range<usize>>,
     records: Vec<dependencies::Record>,
@@ -286,11 +288,15 @@ impl Model {
             )));
         }
         let board = u16::from_le_bytes([header[12], header[13]]);
-        if board != 0x1381 {
-            return Err(Error::Invalid(format!(
-                "header.board: unsupported {board:04X} (expected X20 Pro AW / 1381)"
-            )));
-        }
+        let board_name = match board {
+            0x1381 => "X20 Pro AW",
+            0x1581 => "X20RS",
+            _ => {
+                return Err(Error::Invalid(format!(
+                    "header.board: unsupported {board:04X} (expected X20 Pro AW / 1381 or X20RS / 1581)"
+                )));
+            }
+        };
         let check = u16::from_le_bytes([header[14], header[15]]);
         let computed = crc16(&bytes[16..]);
         if check != computed {
@@ -300,6 +306,7 @@ impl Model {
         }
         let mut model = Self {
             bytes,
+            board,
             sensors: Vec::new(),
             curve_ranges: Vec::new(),
             records: Vec::new(),
@@ -331,9 +338,9 @@ impl Model {
                     12..14,
                     Value::Enum {
                         raw: board.into(),
-                        label: Some("X20 Pro AW".into()),
+                        label: Some(board_name.into()),
                     },
-                    "X20 Pro AW (1381)",
+                    format!("{board_name} ({board:04X})"),
                     false,
                 ),
                 Field::new(
@@ -347,8 +354,27 @@ impl Model {
             ],
         };
         legacy::decode(&mut model)?;
+        if !model.supports_edits() {
+            for field in &mut model.fields {
+                field.editable = false;
+            }
+        }
         model.describe_gaps();
         Ok(model)
+    }
+
+    pub fn supports_edits(&self) -> bool {
+        self.board == 0x1381
+    }
+
+    fn require_edit_support(&self) -> Result<()> {
+        if self.supports_edits() {
+            Ok(())
+        } else {
+            Err(Error::Invalid(
+                "X20RS models are supported for read-only inspection and comparison".into(),
+            ))
+        }
     }
 
     fn describe_gaps(&mut self) {

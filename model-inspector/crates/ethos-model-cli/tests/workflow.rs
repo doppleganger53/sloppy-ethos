@@ -1,9 +1,13 @@
 use serde_json::Value;
 use std::{
     fs,
+    io::Write,
     path::{Path, PathBuf},
     process::{Command, Output},
 };
+
+use ethos_model::{crc16, Model};
+use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -136,4 +140,371 @@ fn inspect_marks_opaque_and_unresolved_enums_explicitly() {
         .find(|line| line.contains("rf.modules[0].failsafe_mode"))
         .expect("failsafe_mode line");
     assert!(failsafe.ends_with("[unresolved enum]"), "{failsafe}");
+}
+
+fn write_backup(root: &Path, relative: &str, bytes: &[u8]) -> PathBuf {
+    let path = root.join(relative);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, bytes).unwrap();
+    path
+}
+
+fn write_backup_zip(root: &Path, relative: &str, entries: &[(&str, &[u8])]) -> PathBuf {
+    let path = root.join(relative);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut archive = ZipWriter::new(fs::File::create(&path).unwrap());
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    for (name, bytes) in entries {
+        archive.start_file(*name, options).unwrap();
+        archive.write_all(bytes).unwrap();
+    }
+    archive.finish().unwrap();
+    path
+}
+
+fn update_model(mut bytes: Vec<u8>, name: Option<&str>, runtime: Option<u32>) -> Vec<u8> {
+    let model = Model::parse(&bytes).unwrap();
+    if let Some(name) = name {
+        let range = model.field("model.name").unwrap().range.clone();
+        let length = u8::try_from(name.len()).unwrap();
+        bytes.splice(range, std::iter::once(length).chain(name.bytes()));
+    }
+    if let Some(runtime) = runtime {
+        let start = bytes.len() - 4;
+        bytes[start..].copy_from_slice(&runtime.to_le_bytes());
+    }
+    let size = u32::try_from(bytes.len() - 16).unwrap();
+    bytes[8..12].copy_from_slice(&size.to_le_bytes());
+    let crc = crc16(&bytes[16..]);
+    bytes[14..16].copy_from_slice(&crc.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn timeline_reports_nested_backups_renames_runtime_and_telemetry() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let before = fs::read(fixture("throttle-before")).unwrap();
+    let after = fs::read(fixture("throttle-after")).unwrap();
+    let runtime = update_model(before.clone(), None, Some(45));
+    let renamed = update_model(runtime.clone(), Some("Bench 2"), None);
+    let changed = update_model(after, Some("Bench 2"), Some(45));
+    let reordered = update_model(
+        fs::read(fixture("throttle-reordered")).unwrap(),
+        Some("Bench 2"),
+        Some(45),
+    );
+    let backups = [
+        ("suite/2026-06-04 180000/SD/models/bench2.bin", &changed),
+        ("weekly/2026-04-10/flash/models/bench.bin", &before),
+        ("suite/2026-06-12/SD/models/bench2.bin", &reordered),
+        ("suite/2026-06-02/SD/models/bench2.bin", &renamed),
+        ("weekly/2026-05-06/flash/models/bench.bin", &runtime),
+    ];
+    let paths: Vec<_> = backups
+        .iter()
+        .map(|(relative, bytes)| write_backup(root, relative, bytes))
+        .collect();
+    let args = [
+        "timeline".as_ref(),
+        root.as_os_str(),
+        "--model".as_ref(),
+        "bench.bin".as_ref(),
+    ];
+    let out = cli(&args);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("No visible setting changes."), "{text}");
+    assert!(text.contains("--include-runtime"), "{text}");
+    assert!(text.contains("6803 -> 6802"), "{text}");
+    assert!(text.contains("Moved"), "{text}");
+    assert!(text.contains("2026-04-10 -> 2026-05-06"), "{text}");
+
+    let mut args = args.to_vec();
+    args.push("--json".as_ref());
+    let report = json_output(cli(&args));
+    let snapshots = report["snapshots"].as_array().unwrap();
+    assert_eq!(snapshots.len(), 5);
+    for (snapshot, date) in snapshots.iter().zip([
+        "2026-04-10",
+        "2026-05-06",
+        "2026-06-02",
+        "2026-06-04",
+        "2026-06-12",
+    ]) {
+        assert!(snapshot["date"].as_str().unwrap().starts_with(date));
+        assert_eq!(snapshot["status"], "matched");
+    }
+    assert_eq!(snapshots[2]["model"]["name"], "Bench 2");
+    let changes = report["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 4);
+    assert_eq!(changes[0]["differences"], serde_json::json!([]));
+    assert_eq!(changes[0]["hidden_runtime"], 1);
+    assert!(changes[1]["differences"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|d| d["path"] == "model.name" && d["after"] == "Bench 2"));
+    let telemetry = changes[2]["differences"].as_array().unwrap();
+    assert_eq!(telemetry.len(), 4);
+    assert!(telemetry.iter().all(|d| {
+        d["path"].as_str().unwrap().ends_with(".application_id")
+            && d["before"] == "6803"
+            && d["after"] == "6802"
+    }));
+    assert!(changes[3]["differences"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|d| d["path"].as_str().unwrap().ends_with(".order") && d["kind"] == "moved"));
+
+    args.push("--include-runtime".as_ref());
+    let with_runtime = json_output(cli(&args));
+    let runtime_change = &with_runtime["changes"][0];
+    assert_eq!(runtime_change["hidden_runtime"], 0);
+    assert_eq!(runtime_change["differences"][0]["path"], "model.runtime");
+    assert_eq!(runtime_change["differences"][0]["after"], "45");
+    for (path, (_, bytes)) in paths.iter().zip(backups) {
+        assert_eq!(&fs::read(path).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn timeline_lists_candidates_and_accepts_explicit_confirmation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let before = fs::read(fixture("throttle-before")).unwrap();
+    let mut args = vec![
+        "timeline".as_ref(),
+        root.as_os_str(),
+        "--model".as_ref(),
+        "bench.bin".as_ref(),
+    ];
+    write_backup(root, "2026-04-10/models/bench.bin", &before);
+    for (file, name) in [("bench-a", "Bench A"), ("bench-b", "Bench B")] {
+        write_backup(
+            root,
+            &format!("2026-05-06/SD/models/{file}.bin"),
+            &update_model(before.clone(), Some(name), None),
+        );
+    }
+    let output = cli(&args);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let output = String::from_utf8(output.stdout).unwrap();
+    assert!(output.contains("Ambiguous match"), "{output}");
+    assert!(output.contains("--select 1=0"), "{output}");
+    assert!(output.contains("--select 1=1"), "{output}");
+    args.push("--json".as_ref());
+    let ambiguous = json_output(cli(&args));
+    assert_eq!(ambiguous["snapshots"][1]["status"], "ambiguous");
+    assert_eq!(
+        ambiguous["snapshots"][1]["candidates"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(ambiguous["changes"], serde_json::json!([]));
+
+    let candidates = ambiguous["snapshots"][1]["candidates"].as_array().unwrap();
+    let selection = format!("1={}", candidates[1]["model_index"]);
+    args.extend(["--select".as_ref(), std::ffi::OsStr::new(&selection)]);
+    let selected = json_output(cli(&args));
+    assert_eq!(selected["snapshots"][1]["status"], "matched");
+    assert_eq!(selected["snapshots"][1]["model"], candidates[1]["model"]);
+    assert_eq!(selected["changes"].as_array().unwrap().len(), 1);
+
+    args.push("--select".as_ref());
+    args.push("1=0".as_ref());
+    let repeated = cli(&args);
+    assert!(!repeated.status.success());
+    let error: Value = serde_json::from_slice(&repeated.stderr).unwrap();
+    assert!(error["error"]
+        .as_str()
+        .unwrap()
+        .contains("supply only one --select per snapshot"));
+}
+
+#[test]
+fn timeline_reads_dated_zip_members_and_loose_models_together() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let before = fs::read(fixture("throttle-before")).unwrap();
+    let after = fs::read(fixture("throttle-after")).unwrap();
+    let mut old_format = before.clone();
+    old_format[7] = 29;
+    let first = write_backup_zip(
+        root,
+        "z-old/ETHOS_20260610-2004.zip",
+        &[
+            ("X20PROAW/flash/models/bench.bin", &before),
+            ("X20PROAW/flash/models/old.bin", &old_format),
+        ],
+    );
+    let second = write_backup_zip(
+        root,
+        "a-new/ETHOS_202606102115_7DD8.zip",
+        &[("models/bench.bin", &after)],
+    );
+    let scripts = write_backup_zip(
+        root,
+        "ETHOS_20260611-2004.zip",
+        &[("SD/scripts/sample.bin", &before)],
+    );
+    let loose = write_backup(root, "2026-06-12/flash/models/bench.bin", &after);
+    let paths = [&first, &second, &scripts, &loose];
+    let original: Vec<_> = paths.iter().map(|path| fs::read(path).unwrap()).collect();
+    let args = [
+        "timeline".as_ref(),
+        root.as_os_str(),
+        "--model".as_ref(),
+        "Bench".as_ref(),
+    ];
+    let output = cli(&args);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(stderr.contains("old.bin") && stderr.contains("header.format"));
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.lines().any(|line| {
+            line.contains("ETHOS_20260610-2004.zip")
+                && line.contains("X20PROAW/flash/models/bench.bin")
+        }),
+        "{stdout}"
+    );
+    assert!(stdout.contains("6803 -> 6802"), "{stdout}");
+    assert!(!stdout.contains("sample.bin"), "{stdout}");
+
+    let mut args = args.to_vec();
+    args.push("--json".as_ref());
+    let report = json_output(cli(&args));
+    let snapshots = report["snapshots"].as_array().unwrap();
+    assert_eq!(snapshots.len(), 3, "{report}");
+    for (snapshot, (path, date)) in snapshots.iter().zip([
+        (&first, "2026-06-10 20:04:00"),
+        (&second, "2026-06-10 21:15:00"),
+        (&loose, "2026-06-12"),
+    ]) {
+        assert_eq!(snapshot["date"], date);
+        assert_eq!(snapshot["status"], "matched");
+        assert_eq!(
+            Path::new(snapshot["model"]["path"].as_str().unwrap()),
+            path.as_path()
+        );
+    }
+    assert_eq!(
+        snapshots[0]["model"]["archive_member"],
+        "X20PROAW/flash/models/bench.bin"
+    );
+    assert_eq!(snapshots[1]["model"]["archive_member"], "models/bench.bin");
+    assert!(snapshots[2]["model"].get("archive_member").is_none());
+    let changes = report["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 2, "{report}");
+    assert_eq!(changes[0]["earlier"], snapshots[0]["model"]);
+    assert_eq!(changes[0]["later"], snapshots[1]["model"]);
+    assert_eq!(changes[1]["later"], snapshots[2]["model"]);
+    assert_eq!(changes[1]["differences"], serde_json::json!([]));
+    assert_eq!(
+        changes[0]["differences"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["before"] == "6803" && d["after"] == "6802")
+            .count(),
+        4
+    );
+    assert!(report["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|warning| {
+            let warning = warning.as_str().unwrap();
+            warning.contains("old.bin") && warning.contains("header.format")
+        }));
+    args[3] = "ETHOS_20260610-2004.zip::X20PROAW/flash/models/bench.bin".as_ref();
+    let qualified = json_output(cli(&args));
+    assert_eq!(qualified["changes"], report["changes"]);
+
+    args[3] = "ETHOS_20260610-2004.zip::X20PROAW/flash/models/old.bin".as_ref();
+    let legacy = cli(&args);
+    assert!(!legacy.status.success());
+    let legacy_error: Value = serde_json::from_slice(&legacy.stderr).unwrap();
+    assert!(legacy_error["error"]
+        .as_str()
+        .unwrap()
+        .contains("header.format: unsupported 0.1.29"));
+
+    for (path, bytes) in paths.into_iter().zip(original) {
+        assert_eq!(fs::read(path).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn timeline_shows_distinct_candidates_inside_one_archive() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let before = fs::read(fixture("throttle-before")).unwrap();
+    let after = fs::read(fixture("throttle-after")).unwrap();
+    write_backup_zip(
+        root,
+        "ETHOS_20260610-2004.zip",
+        &[("models/bench.bin", &before)],
+    );
+    write_backup_zip(
+        root,
+        "ETHOS_202606102115_7DD8.zip",
+        &[
+            ("first/models/bench.bin", &before),
+            ("second/models/bench.bin", &after),
+        ],
+    );
+
+    let mut args = vec![
+        "timeline".as_ref(),
+        root.as_os_str(),
+        "--model".as_ref(),
+        "bench.bin".as_ref(),
+    ];
+    let output = cli(&args);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let output = String::from_utf8(output.stdout).unwrap();
+    assert!(output.contains("Ambiguous match"), "{output}");
+    for member in ["first/models/bench.bin", "second/models/bench.bin"] {
+        assert!(
+            output
+                .lines()
+                .any(|line| line.contains("--select") && line.contains(member)),
+            "{output}"
+        );
+    }
+    args.push("--json".as_ref());
+    let ambiguous = json_output(cli(&args));
+    assert!(ambiguous["changes"].as_array().unwrap().is_empty());
+    let candidates = ambiguous["snapshots"][1]["candidates"].as_array().unwrap();
+    assert_eq!(candidates.len(), 2);
+    let second = candidates
+        .iter()
+        .find(|c| c["model"]["archive_member"] == "second/models/bench.bin")
+        .unwrap();
+    let selection = format!("1={}", second["model_index"]);
+    args.extend(["--select".as_ref(), std::ffi::OsStr::new(&selection)]);
+    let selected = json_output(cli(&args));
+    assert_eq!(selected["snapshots"][1]["model"], second["model"]);
+    assert!(selected["changes"][0]["differences"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|d| d["path"].as_str().unwrap().ends_with(".application_id")));
 }

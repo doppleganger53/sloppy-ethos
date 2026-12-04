@@ -1,6 +1,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 #[cfg(windows)]
+mod backup_history;
+#[cfg(windows)]
 mod delete_review;
 #[cfg(windows)]
 mod desktop;
