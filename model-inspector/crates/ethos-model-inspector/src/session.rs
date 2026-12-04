@@ -607,11 +607,11 @@ impl Session {
     fn difference_target(&self, diff: &Difference) -> Option<Target> {
         // The comparison still describes the opened file after a structural edit.
         // Applied additions or deletions can invalidate its stored field paths.
-        if !self.can_edit() || self.original.is_some() {
+        if self.original.is_some() {
             return None;
         }
         let path = diff.current_field.as_ref()?;
-        if diff.kind == DiffKind::Changed {
+        if self.can_edit() && diff.kind == DiffKind::Changed {
             if let Some((slot, _)) = sensor_id_path(path) {
                 if self.field(path).is_some_and(|field| field.editable) {
                     return Some(Target::Sensor(slot));
@@ -1259,6 +1259,33 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../fixtures")
             .join(name)
+    }
+
+    #[test]
+    fn history_difference_keeps_the_current_field_as_a_read_only_dependency_target() {
+        let mut session = Session::default();
+        session
+            .open(
+                &fixture("throttle-after.bin"),
+                Some(&fixture("throttle-before.bin")),
+            )
+            .unwrap();
+        session.history_show_runtime = Some(false);
+        assert!(!session.can_edit());
+        let rows = session.rows(
+            &View::Differences(None),
+            "Throttle amps [slot 0].application_id",
+        );
+        assert_eq!(rows.len(), 1);
+        let target = rows[0].target.as_ref().unwrap();
+        assert_eq!(
+            target,
+            &Target::Field("telemetry.sensors[0].application_id".into())
+        );
+        assert_eq!(
+            session.dependencies(target).unwrap().0,
+            "telemetry.sensors[0]"
+        );
     }
 
     #[test]

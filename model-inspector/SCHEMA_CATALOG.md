@@ -1,6 +1,6 @@
 # ETHOS `0.1.37` Variant & Enum Catalog
 
-Human-readable reference of every decoded record variant, keyed collection, source category, and enum table supported by the ETHOS Model Inspector for **FrSky X20 Pro AW FCC, model format `0.1.37`** (ETHOS `1.6.8`).
+Reference for ETHOS Model Inspector decoding of **FrSky X20 Pro AW FCC, model format `0.1.37`** (ETHOS `1.6.8`). The catalog also identifies verified **X20RS** fields in the same format. X20RS support is read-only, and unverified variants are reported as opaque.
 
 - For binary offsets, fixture provenance, and regeneration commands, see [FORMAT.md](FORMAT.md).
 - For CLI and desktop usage, see [README.md](README.md).
@@ -41,6 +41,7 @@ Human-readable reference of every decoded record variant, keyed collection, sour
 | `header.marker` | `1` (`0x01`) | `1` | Observed model-header marker |
 | `header.format` | `00 01 25` | `0.1.37` | Supported legacy format |
 | `header.board` | `0x1381` (`4993`) | `X20 Pro AW (1381)` | Verified board discriminator |
+| `header.board` | `0x1581` (`5505`) | `X20RS (1581)` | Read-only inspection and comparison |
 
 ---
 
@@ -225,13 +226,14 @@ Header summary (`rf.module_types[0..2]`, `rf.model_ids[0..2]`) plus module recor
 | `7` | `R9M Lite Pro ACCESS` | `[0]` | `0` = `ACCESS` |
 | `10` | `Twin Lite Pro` | `[0, 2]` | `0` = `ACCESS`, `1` = `ACCST D16`, `2` = `ELRS`, `3` = `TW Mode` |
 | `11` | `X20 Pro AW internal module` | `[0, 1, 2]` | `0` = `ACCESS/ACCST D16`, `1` = `TD Mode`, `2` = `TW Mode` |
+| `12` | `X20RS internal module` | `[0, 1, 2]` | Raw protocol value, labels unresolved |
 | `13` | `PPM` | `[0]` | Unresolved (`0` = default); editable `channel_range` (4–16 channels) |
 | `18` | `SBUS` | `[0]` | Unresolved (`0` = default); editable `channel_range` (16 channels) |
 
 ### Additional RF Enums
 
 - `rf.modules[i].enabled`: `0` = `Off`, `1` = `On` (internal slot 0 editable when consistent and receivers empty).
-- `rf.modules[i].bands[b].enabled`: `0` = `Off`, `1` = `On` (present on multi-band modules `10` and `11`).
+- `rf.modules[i].bands[b].enabled`: `0` = `Off`, `1` = `On` (present on multi-band modules `10`, `11`, and `12`).
 - `rf.modules[i].failsafe_mode` (verified on **XJT Lite D16**, `type=2, protocol=0`; unresolved on other modules):
   - `0` = `Not set`, `1` = `Hold`, `2` = `Custom`, `3` = `No pulses`, `4` = `Receiver`.
 

@@ -252,11 +252,23 @@ impl BackupHistory {
         let root = std::path::absolute(root)?;
         let mut snapshots = BTreeMap::new();
         let mut warnings = Vec::new();
-        let mut pending = vec![(root.clone(), None)];
-        while let Some((directory, inherited)) = pending.pop() {
-            let snapshot = directory_date(&directory)
-                .map(|date| (date, directory.clone()))
-                .or(inherited);
+        let mut pending = vec![(root.clone(), None, false)];
+        while let Some((directory, inherited, inside_models)) = pending.pop() {
+            let model_root = directory
+                .file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case("models"))
+                && directory
+                    .parent()
+                    .and_then(Path::file_name)
+                    .is_some_and(|name| name.eq_ignore_ascii_case("radio"));
+            let inside_models = inside_models || model_root;
+            let snapshot = if inside_models {
+                inherited
+            } else {
+                directory_date(&directory)
+                    .map(|date| (date, directory.clone()))
+                    .or(inherited)
+            };
             let entries = match fs::read_dir(&directory) {
                 Ok(entries) => entries,
                 Err(error) if directory == root => {
@@ -267,13 +279,8 @@ impl BackupHistory {
                     continue;
                 }
             };
-            if let Some(key) = &snapshot {
-                if directory
-                    .file_name()
-                    .is_some_and(|name| name.eq_ignore_ascii_case("models"))
-                {
-                    snapshots.entry(key.clone()).or_insert_with(Vec::new);
-                }
+            if let Some(key) = snapshot.as_ref().filter(|_| model_root) {
+                snapshots.entry(key.clone()).or_insert_with(Vec::new);
             }
             for entry in entries {
                 let entry = match entry {
@@ -292,7 +299,7 @@ impl BackupHistory {
                     }
                 };
                 if kind.is_dir() {
-                    pending.push((path, snapshot.clone()));
+                    pending.push((path, snapshot.clone(), inside_models));
                 } else if kind.is_file()
                     && path
                         .extension()
@@ -314,17 +321,8 @@ impl BackupHistory {
                             snapshots.insert((date, path), Vec::new());
                         }
                     }
-                } else if kind.is_file() && extension_is_bin(&path) {
+                } else if inside_models && kind.is_file() && extension_is_bin(&path) {
                     let Some(key) = &snapshot else { continue };
-                    if path
-                        .file_name()
-                        .is_some_and(|name| name.eq_ignore_ascii_case("radio.bin"))
-                        && directory
-                            .file_name()
-                            .is_some_and(|name| name.eq_ignore_ascii_case("radio"))
-                    {
-                        continue;
-                    }
                     let models = snapshots.entry(key.clone()).or_insert_with(Vec::new);
                     match Model::open(&path).and_then(|model| BackupModel::read(path, None, model))
                     {
@@ -400,9 +398,10 @@ impl BackupHistory {
             anchor.and_then(|index| selections.get(&index).map(|selected| (index, *selected)))
         {
             if selector.path.is_some()
-                && direct[index]
-                    .first()
-                    .is_some_and(|candidate| candidate.model_index != selected)
+                && !direct[index].is_empty()
+                && !direct[index]
+                    .iter()
+                    .any(|candidate| candidate.model_index == selected)
             {
                 return Err(Error::Invalid(format!(
                     "backup selection {index}={selected} conflicts with the selected model path"
@@ -876,9 +875,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let example = include_bytes!("../../../fixtures/throttle-before.bin");
         for folder in [
-            "a/2026-02-08_18-00-00/models",
-            "b/2026-02-08_12-00-00/models",
-            "c/2026-02-08_09-00-00/models",
+            "a/2026-02-08_18-00-00/radio/models",
+            "b/2026-02-08_12-00-00/radio/models",
+            "c/2026-02-08_09-00-00/radio/models",
         ] {
             let models = root.path().join(folder);
             fs::create_dir_all(&models).unwrap();
@@ -902,5 +901,36 @@ mod tests {
             ]
         );
         assert!(timeline.changes.is_empty());
+    }
+
+    #[test]
+    fn scans_loose_models_only_under_radio_models() {
+        let root = tempfile::tempdir().unwrap();
+        let backup = root.path().join("2026-02-08");
+        let example = include_bytes!("../../../fixtures/throttle-before.bin");
+        for (relative, bytes) in [
+            ("radio.bin", b"not a model".as_slice()),
+            ("flash/radio.bin", b"not a model"),
+            ("radio/radio.bin", b"not a model"),
+            ("firmware/update.bin", b"not a model"),
+            ("scripts/tool.bin", b"not a model"),
+            ("flat-model.bin", example),
+            ("other/models/ignored.bin", example),
+            ("radio/models/Gliders/2026-05-01/airframe.BIN", example),
+        ] {
+            let path = backup.join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, bytes).unwrap();
+        }
+        let invalid = backup.join("radio/models/invalid.bin");
+        fs::write(&invalid, b"not a model").unwrap();
+        let history = BackupHistory::scan(root.path()).unwrap();
+        assert_eq!(history.snapshots.len(), 1);
+        let snapshot = &history.snapshots[0];
+        assert_eq!(snapshot.date, "2026-02-08");
+        assert_eq!(snapshot.models.len(), 1);
+        assert_eq!(snapshot.models[0].path.file_name().unwrap(), "airframe.BIN");
+        assert_eq!(history.warnings.len(), 1);
+        assert!(history.warnings[0].contains("invalid.bin"));
     }
 }

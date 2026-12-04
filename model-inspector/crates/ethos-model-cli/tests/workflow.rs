@@ -195,11 +195,11 @@ fn timeline_reports_nested_backups_renames_runtime_and_telemetry() {
         Some(45),
     );
     let backups = [
-        ("suite/2026-06-04 180000/SD/models/bench2.bin", &changed),
-        ("weekly/2026-04-10/flash/models/bench.bin", &before),
-        ("suite/2026-06-12/SD/models/bench2.bin", &reordered),
-        ("suite/2026-06-02/SD/models/bench2.bin", &renamed),
-        ("weekly/2026-05-06/flash/models/bench.bin", &runtime),
+        ("suite/2026-06-04 180000/radio/models/bench2.bin", &changed),
+        ("weekly/2026-04-10/radio/models/bench.bin", &before),
+        ("suite/2026-06-12/radio/models/bench2.bin", &reordered),
+        ("suite/2026-06-02/radio/models/bench2.bin", &renamed),
+        ("weekly/2026-05-06/radio/models/bench.bin", &runtime),
     ];
     let paths: Vec<_> = backups
         .iter()
@@ -284,11 +284,11 @@ fn timeline_lists_candidates_and_accepts_explicit_confirmation() {
         "--model".as_ref(),
         "bench.bin".as_ref(),
     ];
-    write_backup(root, "2026-04-10/models/bench.bin", &before);
+    write_backup(root, "2026-04-10/radio/models/bench.bin", &before);
     for (file, name) in [("bench-a", "Bench A"), ("bench-b", "Bench B")] {
         write_backup(
             root,
-            &format!("2026-05-06/SD/models/{file}.bin"),
+            &format!("2026-05-06/radio/models/{file}.bin"),
             &update_model(before.clone(), Some(name), None),
         );
     }
@@ -359,7 +359,7 @@ fn timeline_reads_dated_zip_members_and_loose_models_together() {
         "ETHOS_20260611-2004.zip",
         &[("SD/scripts/sample.bin", &before)],
     );
-    let loose = write_backup(root, "2026-06-12/flash/models/bench.bin", &after);
+    let loose = write_backup(root, "2026-06-12/radio/models/bench.bin", &after);
     let paths = [&first, &second, &scripts, &loose];
     let original: Vec<_> = paths.iter().map(|path| fs::read(path).unwrap()).collect();
     let args = [
@@ -507,4 +507,54 @@ fn timeline_shows_distinct_candidates_inside_one_archive() {
         .unwrap()
         .iter()
         .any(|d| d["path"].as_str().unwrap().ends_with(".application_id")));
+}
+
+#[test]
+fn timeline_accepts_any_candidate_for_a_path_qualified_selector() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let before = fs::read(fixture("throttle-before")).unwrap();
+    let after = fs::read(fixture("throttle-after")).unwrap();
+    write_backup_zip(
+        root,
+        "ETHOS_20260610-2004.zip",
+        &[
+            ("first/models/bench.bin", &before),
+            ("second/models/bench.bin", &after),
+            ("third/models/other.bin", &before),
+        ],
+    );
+    let args = [
+        "timeline".as_ref(),
+        root.as_os_str(),
+        "--model".as_ref(),
+        "models/bench.bin".as_ref(),
+        "--json".as_ref(),
+    ];
+    let ambiguous = json_output(cli(&args));
+    let snapshot = &ambiguous["snapshots"][0];
+    assert_eq!(snapshot["status"], "ambiguous");
+    let candidates = snapshot["candidates"].as_array().unwrap();
+    assert_eq!(candidates.len(), 2);
+
+    let mut args = args.to_vec();
+    args.extend([
+        std::ffi::OsStr::new("--select"),
+        std::ffi::OsStr::new("0=1"),
+    ]);
+    let selected = json_output(cli(&args));
+    assert_eq!(selected["snapshots"][0]["model"], candidates[1]["model"]);
+    assert_eq!(
+        selected["snapshots"][0]["model"]["archive_member"],
+        "second/models/bench.bin"
+    );
+
+    *args.last_mut().unwrap() = "0=2".as_ref();
+    let rejected = cli(&args);
+    assert!(!rejected.status.success());
+    let error: Value = serde_json::from_slice(&rejected.stderr).unwrap();
+    assert!(error["error"]
+        .as_str()
+        .unwrap()
+        .contains("conflicts with the selected model path"));
 }

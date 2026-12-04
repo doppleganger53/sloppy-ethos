@@ -367,7 +367,7 @@ def history_workflow(gui, before, after, scratch):
     with ZipFile(first_zip, "w", compression=ZIP_DEFLATED) as archive:
         archive.writestr("models/older-candidate.bin", older)
         archive.writestr("models/spare-candidate.bin", older)
-    loose = weekly / "2026-06-02/SD/models/airframe.bin"
+    loose = weekly / "2026-06-02/radio/models/airframe.bin"
     loose.parent.mkdir(parents=True)
     loose.write_bytes(recent)
     last_zip = weekly / "ETHOS_202606031019_7DD8.zip"
@@ -384,11 +384,15 @@ def history_workflow(gui, before, after, scratch):
     assert not gui.find(f"Open {first_pair}")
     gui.press(gui.containing("older-candidate.bin"))
     gui.press(f"Open {first_pair}")
-    gui.shown(THROTTLE)
+    gui.press(THROTTLE)
     gui.shown(f"{first_zip.name} · models/older-candidate.bin")
     gui.shown(loose.name)
     gui.shown(f"Backup history · {first_pair} · Read only")
     assert not gui.find("Manage sensors").CurrentIsEnabled
+    assert not gui.find("Stage change")
+    gui.press("Dependencies")
+    gui.shown("Referenced by")
+    gui.press("Close")
     gui.press("Model settings")
     gui.set_text("Filter", "application_id")
     field = gui.containing("Field: telemetry.sensors[0].application_id", "Read only")
@@ -424,7 +428,11 @@ def read_only_board_workflow(gui, before, after, scratch):
     gui.press(THROTTLE)
     assert not gui.find("Stage change")
     assert not gui.find("Show in Manage sensors")
-    print("Direct synthetic X20RS models retained comparison without enabling editing.", flush=True)
+    gui.focus(THROTTLE)
+    gui.keys("+{F10}")
+    gui.shown("Referenced by")
+    gui.press("Close")
+    print("Direct synthetic X20RS models retained comparison and dependency inspection in read-only mode.", flush=True)
 
 
 def compare_sizes(exe, scratch, env, before, after, evidence):

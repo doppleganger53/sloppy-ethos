@@ -21,7 +21,7 @@ Use Tab to reach a result and the up and down arrows to move between rows. For a
 
 ## Browse dated model backups
 
-1. Open **Backup history…** and choose the folder containing your dated backups. Use loose backup folders, ETHOS ZIP archives, or both. The inspector reads models under `models/` inside each ZIP, including `radio/models/`, directly into memory. It skips scripts-only archives. Both `ETHOS_20260506-1430.zip` and `ETHOS_202605061430_A1B2.zip` sort by the date and time in the filename. Loose folders use year-first dates such as `2026-05-06`, `20260506`, or `2026/05/06`. Backups with the same date and time sort by path.
+1. Open **Backup history…** and choose the folder containing your dated backups. It scans loose files in `radio/models/` and its subfolders. Inside ZIPs, it reads models under `models/`, including `radio/models/`, directly into memory and skips scripts-only archives. Both `ETHOS_20260506-1430.zip` and `ETHOS_202605061430_A1B2.zip` sort by the date and time in the filename. Loose folders use year-first dates such as `2026-05-06`, `20260506`, or `2026/05/06`. Backups with the same date and time sort by path.
 2. Choose a starting backup and model. The inspector follows the model across filenames, stored model names and telemetry key fingerprints. If it finds competing matches, choose the correct file under **Confirm model matches**. A missing or unresolved snapshot breaks the adjacent comparison.
 3. Select a date pair to open **Differences** in read-only mode. Turn on **Show runtime changes** to include the model runtime counter. Backup sources stay untouched.
 
