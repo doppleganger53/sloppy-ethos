@@ -59,6 +59,11 @@
 - Reuse `ethos_model::fleet::{FleetIndex, SportFilter, FleetSearchReport}` in #144 when scoping fleet-wide S.Port ID repair previews and exclusive-output writes.
 - Pilot check against real multi-model SD/backup folders (and physical radio verification for repaired outputs).
 
+## Mixed-folder verification follow-up
+
+- A folder containing `radio/models/` previously dropped loose models at the same level and in sibling directories. Fleet discovery now visits those models while limiting the recognized backup's `radio/` subtree to `radio/models/` and skipping its sibling `scripts/` directory.
+- `scans_loose_models_alongside_a_radio_backup` reproduces the original omission and checks that all three matching sources are reported once, backup metadata is skipped, and fixture bytes stay unchanged.
+
 ## Current-State Index
 
 - Retrieval pointer in `CURRENT_STATE.md` updated: no

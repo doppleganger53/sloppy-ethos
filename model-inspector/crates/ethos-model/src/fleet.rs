@@ -317,7 +317,8 @@ impl FleetIndex {
             } else {
                 radio_models_subdir(&directory)
             };
-            let scan_loose_bins = inside_models || radio_models.is_none();
+            let radio_root = radio_models.as_deref().and_then(Path::parent);
+            let scanning_radio_root = radio_root == Some(directory.as_path());
             if let Some(models_dir) = &radio_models {
                 pending.push((models_dir.clone(), true));
             }
@@ -349,7 +350,12 @@ impl FleetIndex {
                     }
                 };
                 if kind.is_dir() {
-                    if radio_models.is_none() {
+                    // The models directory is queued separately. Other fleet
+                    // folders beside the backup can still contain loose models.
+                    let backup_subdir = radio_root == Some(path.as_path())
+                        || (radio_root.is_some()
+                            && entry.file_name().eq_ignore_ascii_case("scripts"));
+                    if !scanning_radio_root && !backup_subdir {
                         let next_inside = inside_models || discovery::is_radio_models_dir(&path);
                         pending.push((path, next_inside));
                     }
@@ -389,7 +395,7 @@ impl FleetIndex {
                             unreadable.push(unreadable_from_error(path, None, &error));
                         }
                     }
-                } else if scan_loose_bins && kind.is_file() && extension_is_bin(&path) {
+                } else if !scanning_radio_root && kind.is_file() && extension_is_bin(&path) {
                     match Model::open(&path) {
                         Ok(model) => models.push(IndexedModel::from_model(path, None, model)),
                         Err(error) => unreadable.push(unreadable_from_error(path, None, &error)),
@@ -522,7 +528,7 @@ fn classify_error(error: &Error) -> UnreadableKind {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::io::Write;
     use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
 
@@ -781,6 +787,43 @@ mod tests {
         assert_eq!(loose.sensors().len(), 4);
 
         assert_eq!(snapshot_tree(root), before_bytes);
+    }
+
+    #[test]
+    fn scans_loose_models_alongside_a_radio_backup() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let model = fixture_bytes("throttle-before");
+        let expected = BTreeSet::from([
+            write_file(root, "at-root.bin", &model),
+            write_file(root, "loose/in-subfolder.bin", &model),
+            write_file(root, "RADIO/MODELS/nested/in-backup.bin", &model),
+        ]);
+        write_file(root, "RADIO/radio.bin", b"radio settings");
+        write_file(root, "RADIO/other/ignored.bin", &model);
+        write_file(root, "SCRIPTS/ignored.bin", &model);
+        let before = snapshot_tree(root);
+
+        let filter = SportFilter {
+            physical_id: Some(0x03),
+            application_id: Some(0x6803),
+            ..SportFilter::default()
+        };
+        let report = FleetIndex::scan(root).unwrap().find(&filter).unwrap();
+        let paths: BTreeSet<_> = report
+            .matched
+            .iter()
+            .map(|matched| matched.model.path.clone())
+            .collect();
+        assert_eq!(paths, expected);
+        assert_eq!(report.matched.len(), expected.len());
+        assert!(report.unaffected.is_empty());
+        assert!(report.unreadable.is_empty());
+
+        let radio = FleetIndex::scan(&root.join("RADIO")).unwrap();
+        assert_eq!(radio.model_count(), 1);
+        assert!(radio.unreadable().is_empty());
+        assert_eq!(snapshot_tree(root), before);
     }
 
     #[test]

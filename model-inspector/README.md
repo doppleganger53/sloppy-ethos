@@ -27,7 +27,7 @@ Use Tab to reach a result and the up and down arrows to move between rows. For a
 
 ## Find models using an S.Port ID
 
-1. Choose **Find S.Port ID…**, then choose **Choose models folder…** to scan a folder of loose `.bin` models, dated `radio/models/` backups, or backup ZIPs. Scripts-only ZIPs and non-model folders under radio backups are skipped, and input files stay untouched.
+1. Choose **Find S.Port ID…**, then choose **Choose models folder…**. One scan can include loose `.bin` models, `radio/models/` backup trees, and backup ZIPs. For a recognized backup, the scan skips `scripts/` and searches within `radio/` only under `radio/models/`. It also skips scripts-only ZIPs and leaves input files untouched.
 2. Enter a hexadecimal **Physical ID** (`00–1B`), an **Application ID**, or both. Optionally narrow the list by **Module**, **Band**, **Routing (hex)**, or **Sub-ID** to tell similarly named sensors apart.
 3. Review **Matched models** (with each matched slot, sensor name, Physical/Application IDs, route, sub-ID, unit, and edit access), **Unaffected models**, and **Unreadable or unsupported files** in separate lists.
 4. Choose **Open model** or **Open slot N** on a matched entry. Editable loose X20 Pro AW models open in **Manage sensors** on that slot; X20RS and archived models open in read-only **Model settings**.
