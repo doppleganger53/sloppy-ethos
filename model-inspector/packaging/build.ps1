@@ -62,7 +62,7 @@ try {
         foreach ($program in 'ethos-model-inspector.exe', 'ethos-model.exe') {
             Add-PackageFile (Join-Path $metadata.target_directory "release/$program") $program
         }
-        foreach ($doc in 'README.md', 'FORMAT.md', 'SCHEMA_CATALOG.md', 'docs/REDUNDANCY_REVIEW.md', 'docs/FIELD_CAPABILITY_MATRIX.md') {
+        foreach ($doc in 'README.md', 'FORMAT.md', 'SCHEMA_CATALOG.md', 'docs/REDUNDANCY_REVIEW.md', 'docs/FIELD_CAPABILITY_MATRIX.md', 'docs/DEPENDENCIES.md') {
             Add-PackageFile (Join-Path $project $doc) $doc
         }
         Add-PackageFile (Join-Path $project '../LICENSE') 'LICENSE.txt'

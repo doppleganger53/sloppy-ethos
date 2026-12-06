@@ -20,6 +20,7 @@ def verify_bundled_evidence(package):
         package / "SCHEMA_CATALOG.md",
         package / "docs" / "REDUNDANCY_REVIEW.md",
         package / "docs" / "FIELD_CAPABILITY_MATRIX.md",
+        package / "docs" / "DEPENDENCIES.md",
     )
     for guide in docs:
         assert guide.is_file(), f"Missing bundled doc: {guide.relative_to(package)}"
@@ -233,6 +234,11 @@ def duplicate_copy(gui, cli, scratch, env):
     gui.press("Copy selected")
     gui.press("Paste sensors")
     gui.shown(sensor(gui, 3))
+    gui.press("Health check")
+    gui.shown("Defects: 1")
+    gui.shown("Show telemetry.sensors[2].application_id")
+    gui.press("Show telemetry.sensors[3].application_id")
+    wait(lambda: "Bench new [3]" in gui.api.GetFocusedElement().CurrentName, "focus on conflicting sensor")
     gui.press("Preview edits")
     gui.press("Save copy…")
     confirm_warning(gui, False)
@@ -269,7 +275,7 @@ def sensor_management(gui, cli, package, scratch, env, runtime, evidence):
     gui.press("Dependencies")
     gui.shown("Repeated (telemetry.sensors[1])")
     gui.press("Referenced by")
-    gui.shown("screens[0].widgets[1]")
+    gui.shown("Value (screens[0].widgets[1])")
     gui.press("Close")
     gui.press("Manage sensors")
     check_draft(gui)
@@ -307,7 +313,7 @@ def sensor_management(gui, cli, package, scratch, env, runtime, evidence):
     for group in ("Selected sensors (2)", "Selected drafts (1)", "Direct dependents to remove (1)",
                   "Indirect dependents to remove (1)"):
         gui.shown(group)
-    gui.shown("screens[0].widgets[1]")
+    gui.shown("Value (screens[0].widgets[1])")
     gui.shown("Ref timer (timers[0])")
     previous = win32gui.GetWindowRect(gui.hwnd)
     win32gui.MoveWindow(gui.hwnd, previous[0], previous[1], 900, 670, True)

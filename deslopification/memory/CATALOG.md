@@ -15,18 +15,18 @@ Pre-optimization baseline (before Issue #16 on 2026-02-26):
 
 Current snapshot (auto-generated, excludes `CATALOG.md`):
 
-- Files: 156
-- Total size: 297,603 bytes
-- Total lines: 7,440
+- Files: 157
+- Total size: 298,828 bytes
+- Total lines: 7,466
 - Distribution by artifact:
-  - session notes: 146
+  - session notes: 147
   - handoff/restart notes: 3
   - reference notes: 6
   - summary notes: 1
 
 - Distribution by scope:
   - 88 -- repo ( Repository workflow, release, docs, testing, prompts, and metadata )
-  - 23 -- ethos-platform ( Reusable Ethos runtime, API, simulator, and environment knowledge )
+  - 24 -- ethos-platform ( Reusable Ethos runtime, API, simulator, and environment knowledge )
   - 17 -- memory ( Memory organization references and preserved state snapshots. / Memory system structure and retrieval policy )
   - 17 -- sensorlist ( SensorList-specific behavior, release history, and operating notes )
   - 4 -- boundrymap ( BoundryMap-specific behavior, release history, and operating notes )
@@ -34,7 +34,7 @@ Current snapshot (auto-generated, excludes `CATALOG.md`):
   - 3 -- handoff ( Session continuity and restart handoffs )
 
 - Distribution by concern:
-  - 42 -- implementation
+  - 43 -- implementation
   - 30 -- workflow
   - 22 -- testing
   - 17 -- build
@@ -63,12 +63,12 @@ Current snapshot (auto-generated, excludes `CATALOG.md`):
 ## Recent Ethos Platform Notes
 
 - Selection: newest `session` and `reference` notes where `Scope` is `ethos-platform`; keep newest 6 overall.
+- 2026-12-06 | session | implementation | [notes/session/ethos-platform/SESSION_NOTES_2026-12-06_ISSUES_140_148_REFERENCES.md](notes/session/ethos-platform/SESSION_NOTES_2026-12-06_ISSUES_140_148_REFERENCES.md) | # Session Notes 2026-12-06 - Issues #140 and #148 ETHOS model references
 - 2026-12-04 | session | implementation | [notes/session/ethos-platform/SESSION_NOTES_2026-12-04_sport_id_repair.md](notes/session/ethos-platform/SESSION_NOTES_2026-12-04_sport_id_repair.md) | # Session Notes 2026-12-04 - SportIdRepair ETHOS 1.6.8 Implementation
 - 2026-12-04 | session | implementation | [notes/session/ethos-platform/SESSION_NOTES_2026-12-04_ISSUE_142_ZIP_MODEL_HISTORY.md](notes/session/ethos-platform/SESSION_NOTES_2026-12-04_ISSUE_142_ZIP_MODEL_HISTORY.md) | # Session Notes 2026-12-04 - Issue #142 ETHOS ZIP Model History
 - 2026-11-30 | session | implementation | [notes/session/ethos-platform/SESSION_NOTES_2026-11-30_ISSUE_128_MODEL_STRUCTURES.md](notes/session/ethos-platform/SESSION_NOTES_2026-11-30_ISSUE_128_MODEL_STRUCTURES.md) | # Session Notes 2026-11-30 - Issue #128 ETHOS 0.1.37 Model Structure and Enum Decoding
 - 2026-11-27 | reference | testing | [notes/reference/ethos-platform/SESSION_NOTES_2026-11-27_X20PROAW_MODEL_FIXTURES.md](notes/reference/ethos-platform/SESSION_NOTES_2026-11-27_X20PROAW_MODEL_FIXTURES.md) | # Session Notes 2026-11-27 - Generate and validate X20 Pro AW legacy models
 - 2026-11-27 | reference | implementation | [notes/reference/ethos-platform/SESSION_NOTES_2026-11-27_SENSOR_DEPENDENCIES.md](notes/reference/ethos-platform/SESSION_NOTES_2026-11-27_SENSOR_DEPENDENCIES.md) | # Session Notes 2026-11-27 - ETHOS sensor dependencies and collection changes
-- 2026-11-27 | reference | implementation | [notes/reference/ethos-platform/SESSION_NOTES_2026-11-27_ETHOS_MODEL_EDITOR_REFERENCE.md](notes/reference/ethos-platform/SESSION_NOTES_2026-11-27_ETHOS_MODEL_EDITOR_REFERENCE.md) | # Session Notes 2026-11-27 - ETHOS model editor reference
 
 ## Entries
 
@@ -230,3 +230,4 @@ Current snapshot (auto-generated, excludes `CATALOG.md`):
 | 2026-12-01 | session | repo | implementation | [notes/session/repo/SESSION_NOTES_2026-12-01_ISSUE_147_EGUI_INSPECTOR.md](notes/session/repo/SESSION_NOTES_2026-12-01_ISSUE_147_EGUI_INSPECTOR.md) | # Session notes 2026-12-01 — egui desktop delivery |
 | 2026-12-04 | session | ethos-platform | implementation | [notes/session/ethos-platform/SESSION_NOTES_2026-12-04_ISSUE_142_ZIP_MODEL_HISTORY.md](notes/session/ethos-platform/SESSION_NOTES_2026-12-04_ISSUE_142_ZIP_MODEL_HISTORY.md) | # Session Notes 2026-12-04 - Issue #142 ETHOS ZIP Model History |
 | 2026-12-04 | session | ethos-platform | implementation | [notes/session/ethos-platform/SESSION_NOTES_2026-12-04_sport_id_repair.md](notes/session/ethos-platform/SESSION_NOTES_2026-12-04_sport_id_repair.md) | # Session Notes 2026-12-04 - SportIdRepair ETHOS 1.6.8 Implementation |
+| 2026-12-06 | session | ethos-platform | implementation | [notes/session/ethos-platform/SESSION_NOTES_2026-12-06_ISSUES_140_148_REFERENCES.md](notes/session/ethos-platform/SESSION_NOTES_2026-12-06_ISSUES_140_148_REFERENCES.md) | # Session Notes 2026-12-06 - Issues #140 and #148 ETHOS model references |

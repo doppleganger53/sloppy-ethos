@@ -147,6 +147,10 @@ fn cycle_terminates_and_sensor_alive_references_remap() {
             ("timers[1].reset_condition", [21, 0, 0, 0]),
         ],
     );
+    let graph = model.dependencies();
+    assert!(graph.incoming["timers[0]"].contains("timers[1]"));
+    assert!(graph.outgoing["timers[0]"].contains("timers[1]"));
+    assert!(model.health().defects.is_empty());
     let shifted = model.delete_sensors(&[0], false).unwrap();
     assert!(matches!(
         shifted.field("timers[0].start_condition").unwrap().typed,

@@ -421,7 +421,6 @@ impl Desktop {
                 }
             }
             let row = self.selected.and_then(|i| self.rows.get(i));
-            let focused = row.and_then(|r| r.target.as_ref());
             if let Some(row) = row {
                 ui.label(format!("Focused sensor: {}", row.cells[0]));
             }
@@ -430,7 +429,6 @@ impl Desktop {
             } else if !self.management.group_active() {
                 ui.label("Click a sensor name to edit matching IDs. Click an ID to edit one sensor. Check rows to copy or delete.");
             }
-            self.tools.show(ui, frame, &self.session, focused);
             return;
         }
         let selected = self.selected.and_then(|index| self.rows.get(index));
@@ -561,7 +559,6 @@ impl Desktop {
                 }
             });
         }
-        self.tools.show(ui, frame, &self.session, target.as_ref());
     }
 
     fn refresh_management(&mut self, reveal: bool) {
@@ -648,6 +645,20 @@ impl Desktop {
                     )
                 });
             }
+        }
+    }
+
+    fn show_finding(&mut self, path: &str) {
+        match self.session.finding_target(path) {
+            Some(Target::Sensor(slot)) => self.show_current_sensor(slot),
+            Some(Target::Field(field)) => {
+                let section = self.session.field(&field).map(|f| f.section.clone());
+                self.navigate(View::Settings(section));
+                if let Some(index) = self.rows.iter().position(|row| row.cells[0] == field) {
+                    self.select(index, false);
+                }
+            }
+            _ => self.inform(format!("No decoded row is available for {path}.")),
         }
     }
 
@@ -769,6 +780,14 @@ impl Desktop {
                 self.filters(ui, focus_filter);
             }
             self.actions(ui, frame);
+            let selected = self
+                .selected
+                .and_then(|i| self.rows.get(i))
+                .and_then(|row| row.target.as_ref());
+            if let Some(path) = self.tools.show(ui, frame, &self.session, selected) {
+                self.show_finding(&path);
+                ui.ctx().request_repaint();
+            }
         } else {
             ui.label(if self.view == View::ManageSensors {
                 "Open a current model to manage its telemetry sensors."
@@ -1298,6 +1317,26 @@ mod tests {
         assert_eq!(app.management.checked, vec![Target::Sensor(0)]);
         assert_eq!(app.sensor_query.sort, Some((0, true)));
         assert!(!app.sensor_query.has_filters() && app.focus_row);
+    }
+
+    #[test]
+    fn health_jump_selects_a_current_row_despite_filters_and_keeps_staged_ids() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+        let mut app = Desktop::new(&[fixtures.join("layout-references.bin")], false);
+        app.session.stage(1, "06", "6802").unwrap();
+        app.filter = "does not match".into();
+        app.refresh();
+        let path = "timers[0].name";
+        app.show_finding(path);
+        assert_eq!(app.rows[app.selected.unwrap()].cells[0], path);
+        assert!(app.filter.is_empty() && app.focus_row);
+        app.show_finding("timers[999].name");
+        assert!(app.message.contains("No decoded row"));
+        assert_eq!(app.rows[app.selected.unwrap()].cells[0], path);
+        app.show_finding("telemetry.sensors[1].application_id");
+        assert_eq!(app.view, View::ManageSensors);
+        assert_eq!(app.rows[app.selected.unwrap()].cells[1], "06");
+        assert!(app.session.has_edits() && app.management.checked.is_empty());
     }
 
     #[test]
