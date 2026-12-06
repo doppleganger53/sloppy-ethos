@@ -638,9 +638,15 @@ impl Desktop {
                 let slot = edit.slot;
                 self.refresh();
                 self.focus_row = self.selected.is_some();
-                self.inform(format!(
-                    "Updated sensor [{slot}] only. Review staged changes in Preview edits."
-                ));
+                self.inform(if self.session.has_edit(&Target::Sensor(slot)) {
+                    format!(
+                        "Updated sensor [{slot}] only. Review staged changes in Preview edits."
+                    )
+                } else {
+                    format!(
+                        "Sensor [{slot}] IDs match the opened model. No edit is staged for this sensor."
+                    )
+                });
             }
         }
     }
@@ -1345,5 +1351,74 @@ mod tests {
         assert!(app.session.backup.is_none() && !app.session.has_edits());
         assert_eq!(app.view, View::Settings(None));
         assert!(app.filter.is_empty() && app.selected.is_none());
+    }
+
+    #[test]
+    fn inline_id_cell_stage_and_revert_updates_status_message() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+        let mut app = Desktop::new(&[fixtures.join("throttle-after.bin")], true);
+        assert_eq!(app.view, View::ManageSensors);
+
+        // 1. Re-commit unchanged Application ID (6802) for slot 0.
+        app.edit_ids(IdAction::Single(0, 2));
+        assert_eq!(app.cell.as_ref().unwrap().value, "6802");
+        app.edit_ids(IdAction::Stage);
+        assert!(!app.session.has_edit(&Target::Sensor(0)));
+        assert!(!app.session.has_edits());
+        assert!(app.cell.is_none());
+        assert!(!app.error);
+        assert_eq!(
+            app.message,
+            "Sensor [0] IDs match the opened model. No edit is staged for this sensor."
+        );
+
+        // 2. Stage a change to 6803 for slot 0.
+        app.edit_ids(IdAction::Single(0, 2));
+        app.cell.as_mut().unwrap().value = "6803".into();
+        app.edit_ids(IdAction::Stage);
+        assert!(app.session.has_edit(&Target::Sensor(0)));
+        assert_eq!(
+            app.message,
+            "Updated sensor [0] only. Review staged changes in Preview edits."
+        );
+
+        // 3. Revert slot 0 back to 6802.
+        app.edit_ids(IdAction::Single(0, 2));
+        app.cell.as_mut().unwrap().value = "6802".into();
+        app.edit_ids(IdAction::Stage);
+        assert!(!app.session.has_edit(&Target::Sensor(0)));
+        assert!(!app.session.has_edits());
+        assert_eq!(
+            app.message,
+            "Sensor [0] IDs match the opened model. No edit is staged for this sensor."
+        );
+
+        // 4. With another sensor (slot 1) staged, reverting slot 0 still reports no edit staged for slot 0.
+        app.session.stage(1, "03", "6803").unwrap();
+        app.edit_ids(IdAction::Single(0, 2));
+        app.cell.as_mut().unwrap().value = "6803".into();
+        app.edit_ids(IdAction::Stage);
+        assert!(app.session.has_edit(&Target::Sensor(0)));
+        app.edit_ids(IdAction::Single(0, 2));
+        app.cell.as_mut().unwrap().value = "6802".into();
+        app.edit_ids(IdAction::Stage);
+        assert!(app.session.has_edits());
+        assert!(!app.session.has_edit(&Target::Sensor(0)));
+        assert_eq!(
+            app.message,
+            "Sensor [0] IDs match the opened model. No edit is staged for this sensor."
+        );
+
+        // 5. Reverting only Application ID when Physical ID is still modified keeps sensor [0] staged.
+        app.session.stage(0, "04", "6803").unwrap();
+        app.refresh();
+        app.edit_ids(IdAction::Single(0, 2));
+        app.cell.as_mut().unwrap().value = "6802".into();
+        app.edit_ids(IdAction::Stage);
+        assert!(app.session.has_edit(&Target::Sensor(0)));
+        assert_eq!(
+            app.message,
+            "Updated sensor [0] only. Review staged changes in Preview edits."
+        );
     }
 }

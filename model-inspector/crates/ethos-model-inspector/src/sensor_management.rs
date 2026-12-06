@@ -29,14 +29,45 @@ struct IdPermissions {
     application: Option<RangeInclusive<u16>>,
 }
 
+struct ActiveGroup {
+    targets: Vec<Target>,
+    physical: String,
+    application: String,
+    permissions: IdPermissions,
+    focus: bool,
+}
+
+impl ActiveGroup {
+    fn new(session: &Session, targets: Vec<Target>) -> Option<Self> {
+        let (p, a) = session.group_ids(&targets).ok()?;
+        let slots = targets.iter().filter_map(Target::sensor_slot);
+        let physical = slots.clone().all(|slot| session.id_permissions(slot).0);
+        let application = slots
+            .clone()
+            .next()
+            .and_then(|slot| session.application_range(slot))
+            .filter(|range| {
+                slots
+                    .clone()
+                    .all(|slot| session.application_range(slot).as_ref() == Some(range))
+            });
+        Some(Self {
+            targets,
+            physical: format!("{p:02X}"),
+            application: format!("{a:04X}"),
+            permissions: IdPermissions {
+                physical,
+                application,
+            },
+            focus: true,
+        })
+    }
+}
+
 #[derive(Default)]
 pub struct SensorManagement {
     pub checked: Vec<Target>,
-    physical: String,
-    application: String,
-    editing: Vec<Target>,
-    permissions: Option<IdPermissions>,
-    focus_group: bool,
+    group: Option<ActiveGroup>,
     dialog: Option<Dialog>,
     error: String,
     first_frame: bool,
@@ -78,16 +109,17 @@ impl SensorManagement {
     }
 
     pub fn group_active(&self) -> bool {
-        !self.editing.is_empty()
+        self.group.is_some()
     }
 
     pub fn editing(&self, target: &Target) -> bool {
-        self.editing.contains(target)
+        self.group
+            .as_ref()
+            .is_some_and(|group| group.targets.contains(target))
     }
 
     pub fn end_group(&mut self) {
-        self.editing.clear();
-        self.permissions = None;
+        self.group = None;
     }
 
     /// Freeze the group by slot using the values currently displayed, including
@@ -98,33 +130,14 @@ impl SensorManagement {
         let Some(current) = &session.current else {
             return;
         };
-        self.editing = current
+        let targets = current
             .model
             .sensors()
             .iter()
             .filter(|sensor| session.ids(sensor.slot) == Some(ids))
             .map(|sensor| Target::Sensor(sensor.slot))
             .collect();
-        self.focus_group = true;
-        self.permissions = session.group_ids(&self.editing).ok().map(|(p, a)| {
-            self.physical = format!("{p:02X}");
-            self.application = format!("{a:04X}");
-            let slots = self.editing.iter().filter_map(Target::sensor_slot);
-            let physical = slots.clone().all(|slot| session.id_permissions(slot).0);
-            let application = slots
-                .clone()
-                .next()
-                .and_then(|slot| session.application_range(slot))
-                .filter(|range| {
-                    slots
-                        .clone()
-                        .all(|slot| session.application_range(slot).as_ref() == Some(range))
-                });
-            IdPermissions {
-                physical,
-                application,
-            }
-        });
+        self.group = ActiveGroup::new(session, targets);
     }
 
     fn open_dialog(&mut self, dialog: Dialog, opener: egui::Id) {
@@ -147,13 +160,17 @@ impl SensorManagement {
         session: &mut Session,
         rows: &[Row],
     ) -> Option<Result<Update, String>> {
-        let permissions = self.permissions.as_ref()?;
-        let physical_editable = permissions.physical;
-        let range = permissions.application.clone();
-        let total = self.editing.len();
+        let group = self.group.as_mut()?;
+        let physical_editable = group.permissions.physical;
+        let range = group.permissions.application.clone();
+        let total = group.targets.len();
         let visible = rows
             .iter()
-            .filter(|row| row.target.as_ref().is_some_and(|t| self.editing(t)))
+            .filter(|row| {
+                row.target
+                    .as_ref()
+                    .is_some_and(|t| group.targets.contains(t))
+            })
             .count();
         let mut summary = format!(
             "Editing group · {total} matching sensor{}",
@@ -172,31 +189,31 @@ impl SensorManagement {
         } else {
             ui.label("Physical ID 00–1B · Application ID is read only for this group.");
         }
-        let can_undo = self.editing.iter().any(|target| session.has_edit(target));
+        let can_undo = group.targets.iter().any(|target| session.has_edit(target));
         let (stage, undo, cancel) = ui
             .horizontal_wrapped(|ui| {
                 let p = labeled_input(
                     ui,
                     "Physical ID (hex)",
-                    &mut self.physical,
+                    &mut group.physical,
                     physical_editable,
                     57.0,
                 );
                 let a = labeled_input(
                     ui,
                     "Application ID (hex)",
-                    &mut self.application,
+                    &mut group.application,
                     range.is_some(),
                     68.0,
                 );
-                if std::mem::take(&mut self.focus_group) {
+                if std::mem::take(&mut group.focus) {
                     let focus = if range.is_some() { &a } else { &p };
                     focus.request_focus();
                     if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), focus.id) {
                         let value = if range.is_some() {
-                            &self.application
+                            &group.application
                         } else {
-                            &self.physical
+                            &group.physical
                         };
                         state
                             .cursor
@@ -229,7 +246,7 @@ impl SensorManagement {
             return Some(Ok(Update::RestoreRow));
         }
         if undo {
-            for target in &self.editing {
+            for target in &group.targets {
                 session.remove(target);
             }
             self.end_group();
@@ -241,9 +258,9 @@ impl SensorManagement {
         if stage {
             return Some(
                 session
-                    .stage_group(&self.editing, &self.physical, &self.application)
+                    .stage_group(&group.targets, &group.physical, &group.application)
                     .map(|()| {
-                        let message = if self.editing.iter().any(|target| session.has_edit(target))
+                        let message = if group.targets.iter().any(|target| session.has_edit(target))
                         {
                             format!("ID changes staged for {total} matching sensors.")
                         } else {
@@ -514,15 +531,14 @@ mod tests {
         // Same application, different physical ID: exclude slot 5.
         session.stage(5, "07", "6800").unwrap();
         manager.start_group(&session, 0);
-        assert_eq!(
-            manager.editing,
-            (0..5).map(Target::Sensor).collect::<Vec<_>>()
-        );
-        assert!(session.stage_group(&manager.editing, "04", "6810").is_err());
+        assert!(manager.group_active());
+        let editing = manager.group.as_ref().unwrap().targets.clone();
+        assert_eq!(editing, (0..5).map(Target::Sensor).collect::<Vec<_>>());
+        assert!(session.stage_group(&editing, "04", "6810").is_err());
         assert_eq!(session.ids(0), Some((3, 0x6800)));
         // Temporarily collide with slot 6, then continue editing the original five.
-        session.stage_group(&manager.editing, "03", "6801").unwrap();
-        session.stage_group(&manager.editing, "04", "6801").unwrap();
+        session.stage_group(&editing, "03", "6801").unwrap();
+        session.stage_group(&editing, "04", "6801").unwrap();
         assert!((0..5).all(|slot| session.ids(slot) == Some((4, 0x6801))));
         assert_eq!(session.ids(5), Some((7, 0x6800)));
         assert_eq!(session.ids(6), Some((3, 0x6801)));
@@ -568,5 +584,31 @@ mod tests {
         session.stage_group(&manager.checked, "04", "6804").unwrap();
         assert_eq!(session.ids(5), Some((4, 0x6804)));
         assert_eq!(session.ids(95), Some((3, 0x680F)));
+    }
+
+    #[test]
+    fn active_group_requires_valid_matching_targets() {
+        let mut session = Session::default();
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/xact-matrix.bin");
+        session.open(&file, None).unwrap();
+
+        assert!(ActiveGroup::new(&session, vec![]).is_none());
+        assert!(ActiveGroup::new(&session, vec![Target::Sensor(0), Target::Sensor(6)]).is_none());
+        assert!(ActiveGroup::new(&session, vec![Target::Sensor(0), Target::Draft(0)]).is_none());
+
+        let mut manager = SensorManagement::default();
+        manager.start_group(&session, 0);
+        assert!(manager.group_active());
+        assert!(manager.group.is_some());
+
+        manager.start_group(&session, 999);
+        assert!(!manager.group_active());
+        assert!(manager.group.is_none());
+
+        manager.start_group(&session, 0);
+        assert!(manager.group_active());
+        manager.start_group(&Session::default(), 0);
+        assert!(!manager.group_active());
+        assert!(manager.group.is_none());
     }
 }
