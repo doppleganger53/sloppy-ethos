@@ -2,7 +2,9 @@
 mod compare;
 mod curves;
 mod dependencies;
+mod discovery;
 mod edit;
+pub mod fleet;
 mod health;
 mod legacy;
 mod logic;

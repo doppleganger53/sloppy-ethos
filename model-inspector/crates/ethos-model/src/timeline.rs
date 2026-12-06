@@ -1,13 +1,15 @@
 //! Read-only history for dated ETHOS backups.
+use crate::discovery::{
+    extension_is_bin, extension_is_zip, is_radio_models_dir, is_zip_model_name, open_model_source,
+    open_zip_model, relative_source_label, scan_zip_models, source_label, ZipEntryOutcome,
+};
 use crate::{compare, Difference, Error, Model, Result};
 use serde::Serialize;
 use std::{
     collections::BTreeMap,
-    fs::{self, File},
-    io::{BufReader, Read},
+    fs,
     path::{Path, PathBuf},
 };
-use zip::{read::ZipFile, ZipArchive};
 
 type SensorRoute = (u8, u8, u8, u8, u8, String);
 
@@ -70,15 +72,11 @@ impl BackupModel {
     }
 
     pub fn open(&self) -> Result<Model> {
-        match &self.archive_member {
-            Some(member) => open_zip_model(&self.path, member),
-            None => Model::open(&self.path),
-        }
+        open_model_source(&self.path, self.archive_member.as_deref())
     }
 
     pub fn label_under(&self, root: &Path) -> String {
-        let path = self.path.strip_prefix(root).unwrap_or(&self.path);
-        source_label(path, self.archive_member.as_deref())
+        relative_source_label(root, &self.path, self.archive_member.as_deref())
     }
 
     fn model_path(&self) -> &Path {
@@ -96,95 +94,39 @@ impl BackupModel {
     }
 }
 
-fn source_label(path: &Path, member: Option<&str>) -> String {
-    match member {
-        Some(member) => format!("{}::{member}", path.display()),
-        None => path.display().to_string(),
-    }
-}
-
-fn open_zip(path: &Path) -> Result<ZipArchive<BufReader<File>>> {
-    let source = path.display();
-    let file = File::open(path).map_err(|error| Error::Io(format!("{source}: {error}")))?;
-    ZipArchive::new(BufReader::new(file))
-        .map_err(|error| Error::Invalid(format!("{source}: {error}")))
-}
-
-fn open_zip_model(path: &Path, member: &str) -> Result<Model> {
-    let source = source_label(path, Some(member));
-    let mut zip = open_zip(path)?;
-    let entry = zip
-        .by_name(member)
-        .map_err(|error| Error::Invalid(format!("{source}: {error}")))?;
-    read_zip_model(entry).map_err(|error| Error::Invalid(format!("{source}: {error}")))
-}
-
-fn read_zip_model<R: Read>(entry: ZipFile<'_, R>) -> Result<Model> {
-    const MAX_MODEL_BYTES: u64 = 16 * 1024 * 1024;
-    let size = entry.size();
-    if !entry.is_file() || size > MAX_MODEL_BYTES {
-        return Err(Error::Invalid(
-            "expected a regular model file up to 16 MiB".into(),
-        ));
-    }
-    let mut bytes = Vec::with_capacity(size as usize);
-    entry.take(size + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 != size {
-        return Err(Error::Invalid(
-            "model entry size differs from ZIP directory".into(),
-        ));
-    }
-    Model::parse_owned(bytes)
-}
-
 fn zip_models(
     path: &Path,
     warnings: &mut Vec<String>,
     include_model_warnings: bool,
 ) -> Result<Option<Vec<BackupModel>>> {
-    let mut zip = open_zip(path)?;
-    let mut models = None;
-    for index in 0..zip.len() {
-        let Some(Ok(name)) = zip.name_for_index(index) else {
-            warnings.push(format!(
+    let scan = scan_zip_models(path)?;
+    let mut models = scan.has_model_entries.then(Vec::new);
+    for outcome in scan.entries {
+        match outcome {
+            ZipEntryOutcome::UnreadableName { index } => warnings.push(format!(
                 "{}: unreadable ZIP member name at index {index}",
                 path.display()
-            ));
-            continue;
-        };
-        if !is_zip_model_name(&name) {
-            continue;
-        }
-        let name = name.into_owned();
-        let models = models.get_or_insert_with(Vec::new);
-        let source = source_label(path, Some(&name));
-        let result = zip
-            .by_index(index)
-            .map_err(|error| Error::Invalid(error.to_string()))
-            .and_then(read_zip_model)
-            .map_err(|error| Error::Invalid(format!("{source}: {error}")))
-            .and_then(|model| BackupModel::read(path.into(), Some(name), model));
-        match result {
-            Ok((model, model_warnings)) => {
-                models.push(model);
-                if include_model_warnings {
-                    warnings.extend(model_warnings);
+            )),
+            ZipEntryOutcome::EntryError { member, error } => {
+                let source = source_label(path, Some(&member));
+                warnings.push(format!("{source}: {error}"));
+            }
+            ZipEntryOutcome::Model { member, model } => {
+                match BackupModel::read(path.into(), Some(member), model) {
+                    Ok((model, model_warnings)) => {
+                        if let Some(list) = models.as_mut() {
+                            list.push(model);
+                        }
+                        if include_model_warnings {
+                            warnings.extend(model_warnings);
+                        }
+                    }
+                    Err(error) => warnings.push(error.to_string()),
                 }
             }
-            Err(error) => warnings.push(error.to_string()),
         }
     }
     Ok(models)
-}
-
-fn is_zip_model_name(name: &str) -> bool {
-    let mut parts = name.split(['/', '\\']);
-    parts
-        .by_ref()
-        .any(|part| part.eq_ignore_ascii_case("models"))
-        && parts
-            .next_back()
-            .is_some_and(|part| extension_is_bin(Path::new(part)))
 }
 
 #[derive(Clone, Debug)]
@@ -270,13 +212,7 @@ impl BackupHistory {
         let mut warnings = Vec::new();
         let mut pending = vec![(root.clone(), None, false)];
         while let Some((directory, inherited, inside_models)) = pending.pop() {
-            let model_root = directory
-                .file_name()
-                .is_some_and(|name| name.eq_ignore_ascii_case("models"))
-                && directory
-                    .parent()
-                    .and_then(Path::file_name)
-                    .is_some_and(|name| name.eq_ignore_ascii_case("radio"));
+            let model_root = is_radio_models_dir(&directory);
             let inside_models = inside_models || model_root;
             let snapshot = if inside_models {
                 inherited
@@ -316,11 +252,7 @@ impl BackupHistory {
                 };
                 if kind.is_dir() {
                     pending.push((path, snapshot.clone(), inside_models));
-                } else if kind.is_file()
-                    && path
-                        .extension()
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
-                {
+                } else if kind.is_file() && extension_is_zip(&path) {
                     let Some(date) = path
                         .file_stem()
                         .and_then(|stem| component_date(stem.to_str()?))
@@ -748,11 +680,6 @@ fn similar_name(left: &str, right: &str) -> bool {
         2 | 3 => long.starts_with(short),
         _ => false,
     }
-}
-
-fn extension_is_bin(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("bin"))
 }
 
 fn directory_date(path: &Path) -> Option<String> {

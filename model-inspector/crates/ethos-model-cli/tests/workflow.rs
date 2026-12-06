@@ -670,3 +670,156 @@ fn timeline_accepts_any_candidate_for_a_path_qualified_selector() {
         .unwrap()
         .contains("conflicts with the selected model path"));
 }
+
+#[test]
+fn fleet_find_separates_matched_unaffected_and_unreadable_without_modifying_inputs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+
+    let throttle_before = fs::read(fixture("throttle-before")).unwrap();
+    let throttle_after = fs::read(fixture("throttle-after")).unwrap();
+    let layout_refs = fs::read(fixture("layout-references")).unwrap();
+    let id_conflict = fs::read(fixture("id-conflict")).unwrap();
+    let mixed_before = fs::read(fixture("mixed-telemetry-before")).unwrap();
+    let default = fs::read(fixture("default")).unwrap();
+
+    let mut x20rs = throttle_before.clone();
+    x20rs[12..14].copy_from_slice(&0x1581u16.to_le_bytes());
+
+    let mut old_format = throttle_before.clone();
+    old_format[7] = 29;
+
+    let files = [
+        write_backup(root, "throttle-before.bin", &throttle_before),
+        write_backup(root, "throttle-after.bin", &throttle_after),
+        write_backup(root, "nested/layout-references.bin", &layout_refs),
+        write_backup(root, "id-conflict.bin", &id_conflict),
+        write_backup(root, "mixed-telemetry-before.bin", &mixed_before),
+        write_backup(root, "default.bin", &default),
+        write_backup(root, "x20rs-before.bin", &x20rs),
+        write_backup(
+            root,
+            "2026-06-10/radio/models/backup-model.bin",
+            &throttle_before,
+        ),
+        write_backup(root, "2026-06-10/radio/radio.bin", b"radio state"),
+        write_backup(root, "2026-06-10/scripts/tool.bin", b"script data"),
+        write_backup(root, "old-format.bin", &old_format),
+        write_backup(root, "corrupt.bin", b"not a model"),
+        write_backup_zip(
+            root,
+            "ETHOS_20260610-2004.zip",
+            &[("models/archived-before.bin", &throttle_before)],
+        ),
+        write_backup_zip(
+            root,
+            "scripts-only.zip",
+            &[("SD/scripts/sample.bin", &throttle_before)],
+        ),
+        write_backup(root, "notes.txt", b"plain text"),
+    ];
+    let originals: Vec<_> = files.iter().map(|path| fs::read(path).unwrap()).collect();
+
+    let text_out = cli(&[
+        "fleet-find".as_ref(),
+        root.as_os_str(),
+        "--physical-id".as_ref(),
+        "03".as_ref(),
+        "--application-id".as_ref(),
+        "6803".as_ref(),
+    ]);
+    assert!(
+        text_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&text_out.stderr)
+    );
+    let text = String::from_utf8(text_out.stdout).unwrap();
+    assert!(
+        text.contains("Matched models (7):"),
+        "expected 7 matched models:\n{text}"
+    );
+    assert!(
+        text.contains("Unaffected models (2):"),
+        "expected 2 unaffected models:\n{text}"
+    );
+    assert!(
+        text.contains("Unreadable or unsupported files (2):"),
+        "expected 2 unreadable/unsupported files:\n{text}"
+    );
+    assert!(text.contains("Repeated"), "{text}");
+    assert!(text.contains("module 1, band 1, route 00, sub 2"), "{text}");
+    assert!(text.contains("Twin"), "{text}");
+    assert!(text.contains("[read only]"), "{text}");
+    assert!(text.contains("[Unsupported] old-format.bin"), "{text}");
+    assert!(text.contains("[Unreadable] corrupt.bin"), "{text}");
+    assert!(!text.contains("scripts-only.zip"), "{text}");
+    assert!(!text.contains("notes.txt"), "{text}");
+
+    let report = json_output(cli(&[
+        "fleet-find".as_ref(),
+        root.as_os_str(),
+        "--physical-id".as_ref(),
+        "03".as_ref(),
+        "--application-id".as_ref(),
+        "6803".as_ref(),
+        "--json".as_ref(),
+    ]));
+    assert_eq!(report["matched"].as_array().unwrap().len(), 7);
+    assert_eq!(report["unaffected"].as_array().unwrap().len(), 2);
+    assert_eq!(report["unreadable"].as_array().unwrap().len(), 2);
+
+    let layout_entry = report["matched"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| {
+            entry["path"]
+                .as_str()
+                .unwrap()
+                .ends_with("layout-references.bin")
+        })
+        .unwrap();
+    assert_eq!(layout_entry["matches"][0]["slot"], 0);
+    assert_eq!(layout_entry["matches"][0]["name"], "Repeated");
+    assert_eq!(layout_entry["matches"][0]["sub_id"], 2);
+
+    let throttle_entry = report["matched"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| {
+            entry["path"]
+                .as_str()
+                .unwrap()
+                .ends_with("throttle-before.bin")
+        })
+        .unwrap();
+    assert_eq!(throttle_entry["editable"], true);
+    assert_eq!(throttle_entry["matches"][0]["unit"], "A");
+
+    let narrowed = json_output(cli(&[
+        "fleet-find".as_ref(),
+        root.as_os_str(),
+        "--physical-id".as_ref(),
+        "03".as_ref(),
+        "--module".as_ref(),
+        "1".as_ref(),
+        "--sub-id".as_ref(),
+        "2".as_ref(),
+        "--json".as_ref(),
+    ]));
+    assert_eq!(narrowed["matched"].as_array().unwrap().len(), 1);
+    assert_eq!(narrowed["matched"][0]["matches"][0]["name"], "Repeated");
+
+    let missing_ids = cli(&["fleet-find".as_ref(), root.as_os_str(), "--json".as_ref()]);
+    assert!(!missing_ids.status.success());
+    let err: Value = serde_json::from_slice(&missing_ids.stderr).unwrap();
+    assert!(err["error"]
+        .as_str()
+        .unwrap()
+        .contains("Supply a Physical ID, an Application ID, or both."));
+
+    for (path, bytes) in files.iter().zip(originals) {
+        assert_eq!(fs::read(path).unwrap(), bytes);
+    }
+}

@@ -1,4 +1,5 @@
 use crate::sensor_table::SensorOrder;
+use ethos_model::fleet::FleetModelSummary;
 use ethos_model::timeline::{is_derived_header_difference, is_runtime_difference, BackupModel};
 use ethos_model::{
     compare, Change, Dependencies, DiffKind, Difference, Edit, Field, HealthReport, Model,
@@ -229,10 +230,9 @@ pub struct Session {
 impl Session {
     pub fn can_edit(&self) -> bool {
         self.history_show_runtime.is_none()
-            && self
-                .current
-                .as_ref()
-                .is_some_and(|current| current.model.supports_edits())
+            && self.current.as_ref().is_some_and(|current| {
+                current.archive_member.is_none() && current.model.supports_edits()
+            })
     }
 
     pub fn warnings(&self) -> Vec<String> {
@@ -281,6 +281,15 @@ impl Session {
         let later = OpenModel::load_history(later)?;
         self.set_models(later, Some(earlier));
         self.history_show_runtime = Some(show_runtime);
+        Ok(())
+    }
+
+    pub fn open_fleet_model(&mut self, source: &FleetModelSummary) -> Result<(), String> {
+        let model = source.open().map_err(|e| e.to_string())?;
+        self.set_models(
+            OpenModel::new(source.path.clone(), source.archive_member.clone(), model),
+            None,
+        );
         Ok(())
     }
 

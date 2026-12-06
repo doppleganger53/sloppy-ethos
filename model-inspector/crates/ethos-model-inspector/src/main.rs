@@ -9,6 +9,8 @@ mod desktop;
 #[cfg(windows)]
 mod desktop_tools;
 #[cfg(windows)]
+mod fleet_search;
+#[cfg(windows)]
 mod sensor_management;
 #[cfg(windows)]
 mod sensor_table;
