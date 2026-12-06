@@ -412,6 +412,77 @@ def history_workflow(gui, before, after, scratch):
     print("Backup history confirmed an ambiguous ZIP member and compared archived and loose models without modifying any backup.", flush=True)
 
 
+def fleet_search_workflow(gui, package, before, after, scratch):
+    root = scratch / "fleet-mixed"
+    (root / "nested").mkdir(parents=True)
+    (root / "throttle-before.bin").write_bytes(before.read_bytes())
+    (root / "throttle-after.bin").write_bytes(after.read_bytes())
+    (root / "nested/layout-references.bin").write_bytes((package / "fixtures/layout-references.bin").read_bytes())
+    (root / "id-conflict.bin").write_bytes((package / "fixtures/id-conflict.bin").read_bytes())
+    (root / "default.bin").write_bytes((package / "fixtures/default.bin").read_bytes())
+
+    x20rs = bytearray(before.read_bytes())
+    x20rs[12:14] = (0x1581).to_bytes(2, "little")
+    (root / "x20rs-before.bin").write_bytes(x20rs)
+
+    old_format = bytearray(before.read_bytes())
+    old_format[7] = 29
+    (root / "old-format.bin").write_bytes(old_format)
+    (root / "corrupt.bin").write_bytes(b"not a model")
+
+    with ZipFile(root / "ETHOS_20260610-2004.zip", "w", compression=ZIP_DEFLATED) as archive:
+        archive.writestr("models/archived-before.bin", before.read_bytes())
+    with ZipFile(root / "scripts-only.zip", "w", compression=ZIP_DEFLATED) as archive:
+        archive.writestr("SD/scripts/tool.bin", before.read_bytes())
+    (root / "notes.txt").write_text("ignored text", encoding="utf-8")
+
+    originals = {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+    gui.press("Find S.Port ID…")
+    gui.press("Choose models folder…")
+    select_file_dialog(gui.win32, "Choose the models folder to scan", root)
+    gui.set_text("Physical ID (hex)", "03")
+    gui.set_text("Application ID (hex)", "6803")
+    gui.shown("Matched models (5)")
+    gui.shown("Unaffected models (2)")
+    gui.shown("Unreadable or unsupported files (2)")
+    gui.containing("Slot [0] Throttle amps", "Phys 03", "App 6803", "module 0, band 1, route 00, sub 0", "[A]")
+    gui.containing("Slot [0] Repeated", "Phys 03", "App 6803", "module 1, band 1, route 00, sub 2")
+    gui.containing("Slot [1] Twin", "Phys 03", "App 6803")
+    gui.containing("archived-before.bin")
+    gui.containing("Archive · Read only")
+    gui.containing("x20rs-before.bin")
+    gui.containing("X20RS (1581) · Read only")
+    gui.containing("throttle-after.bin", "4 S.Port sensors")
+    gui.containing("default.bin", "0 S.Port sensors")
+    gui.containing("[Unsupported] old-format.bin")
+    gui.containing("[Unreadable] corrupt.bin")
+    assert not any(n and ("scripts-only.zip" in n or "notes.txt" in n) for n in gui.names())
+
+    gui.press(gui.containing("Open model", "throttle-before.bin"))
+    gui.shown("Add sensor…")
+    gui.shown("throttle-before.bin")
+    gui.containing("Sensor: Throttle amps [0]", "Physical ID: 03", "Application ID: 6803")
+
+    gui.press("Find S.Port ID…")
+    gui.shown("Matched models (5)")
+    gui.press(gui.containing("x20rs-before.bin", "slot 0", "Throttle amps"))
+    gui.shown("This model opens in read-only mode.")
+    assert not gui.find("Manage sensors").CurrentIsEnabled
+
+    cli = package / "ethos-model.exe"
+    report = json.loads(
+        subprocess.check_output(
+            [cli, "fleet-find", root, "--physical-id", "03", "--application-id", "6803", "--json"]
+        )
+    )
+    assert len(report["matched"]) == 5
+    assert len(report["unaffected"]) == 2
+    assert len(report["unreadable"]) == 2
+    assert {path: path.read_bytes() for path in root.rglob("*") if path.is_file()} == originals
+    print("Fleet S.Port search matched models, separated unaffected and unreadable files, and opened targets without modifying inputs.", flush=True)
+
+
 def read_only_board_workflow(gui, before, after, scratch):
     backups = []
     for source in (before, after):
@@ -497,6 +568,7 @@ def main():
             moved_sensor_workflow(gui, package, after, scratch)
             ambiguous_workflow(gui, package, scratch)
             history_workflow(gui, before, after, scratch)
+            fleet_search_workflow(gui, package, before, after, scratch)
             read_only_board_workflow(gui, before, after, scratch)
         compare_sizes(exe, scratch, env, before, after, evidence)
     print("Packaged default Inspector smoke passed.")

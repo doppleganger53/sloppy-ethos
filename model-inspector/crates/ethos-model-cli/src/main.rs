@@ -1,4 +1,7 @@
 use clap::{Args, Parser, Subcommand};
+use ethos_model::fleet::{
+    parse_application_id, parse_physical_id, parse_routing, FleetIndex, SportFilter,
+};
 use ethos_model::timeline::{BackupHistory, MatchStatus};
 use ethos_model::{compare, Difference, Edit, Error, Model, Result};
 use serde_json::json;
@@ -43,6 +46,29 @@ enum Command {
         /// Confirm a match using the displayed zero-based snapshot and model indices.
         #[arg(long, value_name = "SNAPSHOT_INDEX=MODEL_INDEX", value_parser = parse_selection)]
         select: Vec<(usize, usize)>,
+    },
+    /// Find models in a folder that use a given S.Port sensor identity.
+    FleetFind {
+        /// Models folder, radio backup folder, or folder containing backup ZIP archives.
+        models_dir: PathBuf,
+        /// Hexadecimal S.Port Physical ID (00..1B).
+        #[arg(long, value_name = "HEX", value_parser = parse_physical_arg)]
+        physical_id: Option<u8>,
+        /// Hexadecimal S.Port Application ID (0000..FFFF).
+        #[arg(long, value_name = "HEX", value_parser = parse_application_arg)]
+        application_id: Option<u16>,
+        /// Optional telemetry module index.
+        #[arg(long)]
+        module: Option<u8>,
+        /// Optional telemetry RF band index.
+        #[arg(long)]
+        band: Option<u8>,
+        /// Optional hexadecimal RF routing byte.
+        #[arg(long, value_name = "HEX", value_parser = parse_routing_arg)]
+        routing: Option<u8>,
+        /// Optional telemetry Sub-ID.
+        #[arg(long)]
+        sub_id: Option<u8>,
     },
     Preview {
         file: PathBuf,
@@ -107,6 +133,18 @@ fn parse_selection(s: &str) -> std::result::Result<(usize, usize), String> {
         snapshot.parse().map_err(|_| message)?,
         model.parse().map_err(|_| message)?,
     ))
+}
+
+fn parse_physical_arg(s: &str) -> std::result::Result<u8, String> {
+    parse_physical_id(s).map_err(|error| error.to_string())
+}
+
+fn parse_application_arg(s: &str) -> std::result::Result<u16, String> {
+    parse_application_id(s).map_err(|error| error.to_string())
+}
+
+fn parse_routing_arg(s: &str) -> std::result::Result<u8, String> {
+    parse_routing(s).map_err(|error| error.to_string())
 }
 
 fn run(opts: Options) -> Result<()> {
@@ -192,6 +230,26 @@ fn run(opts: Options) -> Result<()> {
             include_runtime,
             select,
         } => timeline(backups_root, &model, include_runtime, select, structured)?,
+        Command::FleetFind {
+            models_dir,
+            physical_id,
+            application_id,
+            module,
+            band,
+            routing,
+            sub_id,
+        } => fleet_find(
+            models_dir,
+            SportFilter {
+                physical_id,
+                application_id,
+                module,
+                band,
+                routing,
+                sub_id,
+            },
+            structured,
+        )?,
         Command::Preview { file, edits } => change(file, None, edits, structured)?,
         Command::Repair {
             file,
@@ -313,6 +371,110 @@ fn timeline(
         }
     }
     Ok(())
+}
+
+fn fleet_find(models_dir: PathBuf, filter: SportFilter, structured: bool) -> Result<()> {
+    filter.validate()?;
+    let index = FleetIndex::scan(&models_dir)?;
+    let report = index.find(&filter)?;
+    if structured {
+        let output = serde_json::to_string(&report)
+            .map_err(|e| Error::Invalid(format!("could not serialize fleet search: {e}")))?;
+        println!("{output}");
+        return Ok(());
+    }
+
+    let root = &report.root;
+    let total_models = report.matched.len() + report.unaffected.len();
+    println!("Query: {}", report.filter.describe());
+    println!(
+        "Scanned: {total_models} models ({} matched, {} slots; {} unaffected; {} unreadable or unsupported)",
+        report.matched.len(),
+        report.matched_slot_count(),
+        report.unaffected.len(),
+        report.unreadable.len()
+    );
+    println!();
+    println!("Matched models ({}):", report.matched.len());
+    if report.matched.is_empty() {
+        println!("  None.");
+    }
+    for entry in &report.matched {
+        let model = &entry.model;
+        let mode = if model.editable { "" } else { " [read only]" };
+        println!(
+            "  {}  ({})  [{}]{mode}",
+            display_model_name(&model.name),
+            model.label_under(root),
+            model.board
+        );
+        for warning in &model.warnings {
+            println!("    Warning: {warning}");
+        }
+        for sensor in &entry.matches {
+            let unit = sensor
+                .unit
+                .as_deref()
+                .map(|unit| format!(" [{unit}]"))
+                .unwrap_or_default();
+            let access = match (sensor.editable_physical_id, sensor.editable_application_id) {
+                (true, true) => "editable: phys, app",
+                (true, false) => "editable: phys only",
+                (false, true) => "editable: app only",
+                (false, false) => "read only",
+            };
+            println!(
+                "    slot {}  {}  phys {:02X}  app {:04X}  {}{unit}  ({access})",
+                sensor.slot,
+                sensor.name,
+                sensor.physical_id,
+                sensor.application_id,
+                sensor.route_summary(),
+            );
+        }
+    }
+
+    println!();
+    println!("Unaffected models ({}):", report.unaffected.len());
+    if report.unaffected.is_empty() {
+        println!("  None.");
+    }
+    for model in &report.unaffected {
+        let mode = if model.editable { "" } else { " [read only]" };
+        println!(
+            "  {}  ({})  [{}]{mode}  ({} S.Port sensors)",
+            display_model_name(&model.name),
+            model.label_under(root),
+            model.board,
+            model.sport_sensor_count
+        );
+    }
+
+    println!();
+    println!(
+        "Unreadable or unsupported files ({}):",
+        report.unreadable.len()
+    );
+    if report.unreadable.is_empty() {
+        println!("  None.");
+    }
+    for entry in &report.unreadable {
+        println!(
+            "  [{}] {}  {}",
+            entry.kind,
+            entry.label_under(root),
+            entry.reason
+        );
+    }
+    Ok(())
+}
+
+fn display_model_name(name: &str) -> &str {
+    if name.trim().is_empty() {
+        "(unnamed)"
+    } else {
+        name
+    }
 }
 
 fn change(file: PathBuf, output: Option<PathBuf>, edits: Changes, structured: bool) -> Result<()> {

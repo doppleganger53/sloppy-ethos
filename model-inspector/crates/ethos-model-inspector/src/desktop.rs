@@ -1,5 +1,6 @@
 use crate::backup_history::{BackupBrowser, HistoryPair};
 use crate::desktop_tools::Tools;
+use crate::fleet_search::{FleetSearch, OpenFleetModel};
 use crate::sensor_management::{labeled_input, SensorManagement, Update};
 use crate::sensor_table::SensorQuery;
 use crate::session::{section_label, Row, Session, Target, View};
@@ -47,6 +48,7 @@ struct Desktop {
     cell: Option<CellEdit>,
     session: Session,
     backup_history: BackupBrowser,
+    fleet_search: FleetSearch,
     history_dates: Option<(String, String)>,
     tools: Tools,
     management: SensorManagement,
@@ -73,6 +75,7 @@ impl Desktop {
             cell: None,
             session: Session::default(),
             backup_history: BackupBrowser::default(),
+            fleet_search: FleetSearch::default(),
             history_dates: None,
             tools: Tools::default(),
             management: SensorManagement::default(),
@@ -141,6 +144,40 @@ impl Desktop {
         self.reset_model_controls();
         self.navigate(View::Differences(None));
         self.backup_history.open = false;
+        Ok(())
+    }
+
+    fn open_fleet_model(&mut self, request: OpenFleetModel) -> Result<(), String> {
+        self.session.open_fleet_model(&request.model)?;
+        self.history_dates = None;
+        self.reset_model_controls();
+        if self.session.can_edit() {
+            if let Some(slot) = request.focus_slot {
+                self.show_current_sensor(slot);
+            } else {
+                self.navigate(View::ManageSensors);
+            }
+        } else {
+            self.navigate(View::Settings(Some("Telemetry".into())));
+            if let Some(slot) = request.focus_slot {
+                let prefix = format!("telemetry.sensors[{slot}].");
+                let index = [
+                    format!("{prefix}application_id"),
+                    format!("{prefix}physical_id"),
+                    format!("{prefix}name"),
+                ]
+                .into_iter()
+                .find_map(|path| {
+                    self.rows
+                        .iter()
+                        .position(|row| row.target.as_ref() == Some(&Target::Field(path.clone())))
+                });
+                if let Some(index) = index {
+                    self.select(index, false);
+                }
+            }
+        }
+        self.fleet_search.open = false;
         Ok(())
     }
 
@@ -744,9 +781,14 @@ impl Desktop {
     ) {
         self.file_row(ui, frame, false, open);
         self.file_row(ui, frame, true, compare);
-        if ui.button("Backup history…").clicked() {
-            self.backup_history.open = true;
-        }
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Backup history…").clicked() {
+                self.backup_history.open = true;
+            }
+            if ui.button("Find S.Port ID…").clicked() {
+                self.fleet_search.open = true;
+            }
+        });
         self.navigation(ui);
         ui.separator();
         if self.session.current.is_some() {
@@ -754,7 +796,16 @@ impl Desktop {
             if let Some((earlier, later)) = &self.history_dates {
                 ui.label(format!("Backup history · {earlier} → {later} · Read only"));
             } else if !self.session.can_edit() {
-                ui.label("This model opens in read-only mode.");
+                let archived = self
+                    .session
+                    .current
+                    .as_ref()
+                    .is_some_and(|current| current.archive_member.is_some());
+                ui.label(if archived {
+                    "Archived models open in read-only mode."
+                } else {
+                    "This model opens in read-only mode."
+                });
             }
             if let (View::Differences(section), Some(show_runtime)) =
                 (&mut self.view, &mut self.session.history_show_runtime)
@@ -1209,6 +1260,14 @@ impl eframe::App for Desktop {
                 }
             }
         }
+        if let Some(request) = self.fleet_search.show(ui.ctx(), frame) {
+            if self.confirm_discard(frame) {
+                if let Err(error) = self.open_fleet_model(request) {
+                    self.fleet_search.report_open_error(error);
+                    ui.ctx().request_repaint();
+                }
+            }
+        }
         if let Some(response) = ui
             .memory(|m| m.focused())
             .and_then(|id| ui.ctx().read_response(id))
@@ -1420,5 +1479,149 @@ mod tests {
             app.message,
             "Updated sensor [0] only. Review staged changes in Preview edits."
         );
+    }
+
+    fn write_stored_zip(path: &Path, member: &str, data: &[u8]) {
+        let mut crc = !0u32;
+        for &byte in data {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 {
+                    (crc >> 1) ^ 0xedb8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        crc = !crc;
+        let size = u32::try_from(data.len()).unwrap();
+        let name = member.as_bytes();
+        let name_len = u16::try_from(name.len()).unwrap();
+        let mut out = Vec::new();
+        // Local file header
+        out.extend_from_slice(&[0x50, 0x4b, 0x03, 0x04, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&name_len.to_le_bytes());
+        out.extend_from_slice(&[0, 0]);
+        out.extend_from_slice(name);
+        out.extend_from_slice(data);
+        let cd_offset = u32::try_from(out.len()).unwrap();
+        // Central directory header
+        out.extend_from_slice(&[0x50, 0x4b, 0x01, 0x02, 20, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&name_len.to_le_bytes());
+        out.extend_from_slice(&[0; 12]);
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(name);
+        let cd_size = u32::try_from(out.len()).unwrap() - cd_offset;
+        // End of central directory
+        out.extend_from_slice(&[0x50, 0x4b, 0x05, 0x06, 0, 0, 0, 0, 1, 0, 1, 0]);
+        out.extend_from_slice(&cd_size.to_le_bytes());
+        out.extend_from_slice(&cd_offset.to_le_bytes());
+        out.extend_from_slice(&[0, 0]);
+        std::fs::write(path, out).unwrap();
+    }
+
+    #[test]
+    fn opening_matched_fleet_models_routes_editable_and_read_only_targets_transactionally() {
+        use ethos_model::fleet::{FleetIndex, SportFilter};
+
+        let root = std::env::temp_dir().join(format!("ethos-fleet-desktop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+        let before = std::fs::read(fixtures.join("throttle-before.bin")).unwrap();
+        let layout = std::fs::read(fixtures.join("layout-references.bin")).unwrap();
+        let mut x20rs = before.clone();
+        x20rs[12..14].copy_from_slice(&0x1581u16.to_le_bytes());
+
+        std::fs::write(root.join("layout-references.bin"), &layout).unwrap();
+        std::fs::write(root.join("x20rs-before.bin"), &x20rs).unwrap();
+        write_stored_zip(
+            &root.join("ETHOS_20260610-2004.zip"),
+            "models/archived-before.bin",
+            &before,
+        );
+
+        let report = FleetIndex::scan(&root)
+            .unwrap()
+            .find(&SportFilter {
+                physical_id: Some(0x03),
+                application_id: Some(0x6803),
+                ..SportFilter::default()
+            })
+            .unwrap();
+
+        let find_model = |suffix: &str| {
+            report
+                .matched
+                .iter()
+                .find(|entry| entry.model.label_under(&root).ends_with(suffix))
+                .unwrap()
+                .clone()
+        };
+
+        let mut app = Desktop::new(&[], false);
+        // Editable loose model opens Manage sensors with its matched slot focused.
+        let editable = find_model("layout-references.bin");
+        app.open_fleet_model(OpenFleetModel {
+            model: editable.model,
+            focus_slot: Some(editable.matches[0].slot),
+        })
+        .unwrap();
+        assert!(app.session.can_edit());
+        assert_eq!(app.view, View::ManageSensors);
+        assert_eq!(
+            app.rows[app.selected.unwrap()].target,
+            Some(Target::Sensor(0))
+        );
+
+        // Staged edit stays intact if opening a missing/removed fleet target fails.
+        app.session.stage(0, "05", "6803").unwrap();
+        let mut missing = find_model("x20rs-before.bin");
+        missing.model.path = root.join("removed.bin");
+        assert!(app
+            .open_fleet_model(OpenFleetModel {
+                model: missing.model,
+                focus_slot: Some(0),
+            })
+            .is_err());
+        assert!(app.session.unsaved);
+        assert_eq!(app.view, View::ManageSensors);
+
+        // X20RS model opens Telemetry settings in read-only mode with slot 0 selected.
+        let read_only = find_model("x20rs-before.bin");
+        app.open_fleet_model(OpenFleetModel {
+            model: read_only.model,
+            focus_slot: Some(0),
+        })
+        .unwrap();
+        assert!(!app.session.can_edit());
+        assert_eq!(app.view, View::Settings(Some("Telemetry".into())));
+        assert_eq!(
+            app.rows[app.selected.unwrap()].target,
+            Some(Target::Field("telemetry.sensors[0].application_id".into()))
+        );
+
+        // Archived ZIP model also opens Telemetry settings in read-only mode.
+        let archived = find_model("models/archived-before.bin");
+        app.open_fleet_model(OpenFleetModel {
+            model: archived.model,
+            focus_slot: Some(2),
+        })
+        .unwrap();
+        assert!(!app.session.can_edit());
+        assert_eq!(app.view, View::Settings(Some("Telemetry".into())));
+        assert_eq!(
+            app.rows[app.selected.unwrap()].target,
+            Some(Target::Field("telemetry.sensors[2].application_id".into()))
+        );
+
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

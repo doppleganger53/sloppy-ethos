@@ -25,6 +25,13 @@ Use Tab to reach a result and the up and down arrows to move between rows. For a
 2. Choose a starting backup and model. The inspector follows the model across filenames, stored model names and telemetry key fingerprints. If it finds competing matches, choose the correct file under **Confirm model matches**. A missing or unresolved snapshot breaks the adjacent comparison.
 3. Select a date pair to open **Differences** in read-only mode. Turn on **Show runtime changes** to include the model runtime counter. Backup sources stay untouched.
 
+## Find models using an S.Port ID
+
+1. Choose **Find S.Port ID…**, then choose **Choose models folder…** to scan a folder of loose `.bin` models, dated `radio/models/` backups, or backup ZIPs. Scripts-only ZIPs and non-model folders under radio backups are skipped, and input files stay untouched.
+2. Enter a hexadecimal **Physical ID** (`00–1B`), an **Application ID**, or both. Optionally narrow the list by **Module**, **Band**, **Routing (hex)**, or **Sub-ID** to tell similarly named sensors apart.
+3. Review **Matched models** (with each matched slot, sensor name, Physical/Application IDs, route, sub-ID, unit, and edit access), **Unaffected models**, and **Unreadable or unsupported files** in separate lists.
+4. Choose **Open model** or **Open slot N** on a matched entry. Editable loose X20 Pro AW models open in **Manage sensors** on that slot; X20RS and archived models open in read-only **Model settings**.
+
 ## Manage telemetry sensors
 
 Choose **Manage sensors** to work on the open model. Its checkboxes, clipboard and edits stay in the same window as **Differences** and **Preview edits**. To start in this view directly, launch `ethos-model-inspector.exe --advanced` with a current file or the usual backup/current pair.
@@ -78,9 +85,12 @@ The ZIP also includes **ethos-model.exe**. These examples inspect, compare a bac
 .\ethos-model.exe inspect current.bin
 .\ethos-model.exe diff backup.bin current.bin --json
 .\ethos-model.exe timeline C:\Backups --model "My Glider" --json
+.\ethos-model.exe fleet-find C:\Models --physical-id 03 --application-id 6803 --json
 .\ethos-model.exe preview current.bin --set 2:-:6803
 .\ethos-model.exe repair current.bin --output repaired.bin --set 2:-:6803
 ```
+
+For `fleet-find`, supply `--physical-id`, `--application-id`, or both (and optional `--module`, `--band`, `--routing`, `--sub-id`) to list matched models and slots, unaffected models, and unreadable or unsupported files separately without modifying any input files.
 
 For a timeline, `--model` also accepts a filename or a path to a specific backup file. Use a selector like `ETHOS_202605061430_A1B2.zip::radio/models/Glider/MyGlider.bin` to start from a particular ZIP member. JSON reports the archive as `path` and the file inside it as `archive_member`. Omit `--json` for a readable report. Use `--include-runtime` to include the runtime counter. When the report lists ambiguous candidates, pass the displayed `--select` value, for example `--select 1=0`. These zero-based indices identify a snapshot and one of its model files. Repeat the option to confirm additional dates.
 
