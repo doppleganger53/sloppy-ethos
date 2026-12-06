@@ -1,6 +1,6 @@
 use clap::{Args, Parser, Subcommand};
 use ethos_model::timeline::{BackupHistory, MatchStatus};
-use ethos_model::{compare, Difference, Edit, Error, Model, Result};
+use ethos_model::{compare, Difference, Edit, Error, HealthReport, Model, Result};
 use serde_json::json;
 use std::{collections::BTreeMap, path::PathBuf, process::ExitCode};
 
@@ -20,6 +20,16 @@ struct Options {
 enum Command {
     Inspect {
         file: PathBuf,
+    },
+    /// Check for duplicate S.Port keys and missing references.
+    ///
+    /// Exit 0 for no known defects, 1 for a failed read or incomplete scan,
+    /// 2 for invalid arguments, or 3 for detected defects. An incomplete scan
+    /// takes precedence over defects and retains results for readable models.
+    Health {
+        /// One model file or a folder containing dated backups and ZIP archives.
+        #[arg(value_name = "FILE_OR_BACKUPS_ROOT")]
+        path: PathBuf,
     },
     /// Inspect all original bytes behind one decoded field or opaque region.
     Bytes {
@@ -109,7 +119,7 @@ fn parse_selection(s: &str) -> std::result::Result<(usize, usize), String> {
     ))
 }
 
-fn run(opts: Options) -> Result<()> {
+fn run(opts: Options) -> Result<ExitCode> {
     let structured = opts.json;
     match opts.command {
         Command::Inspect { file } => {
@@ -140,6 +150,7 @@ fn run(opts: Options) -> Result<()> {
                 }
             }
         }
+        Command::Health { path } => return health(path, structured),
         Command::Bytes { file, field } => {
             let m = Model::open(&file)?;
             let f = m
@@ -215,7 +226,7 @@ fn run(opts: Options) -> Result<()> {
             }
         }
     }
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }
 
 fn print_difference(indent: &str, d: &Difference) {
@@ -227,6 +238,86 @@ fn print_difference(indent: &str, d: &Difference) {
         d.before.as_deref().unwrap_or("--"),
         d.after.as_deref().unwrap_or("--")
     );
+}
+
+fn print_health(report: &HealthReport) {
+    println!("Defects in decoded settings: {}", report.defects.len());
+    for defect in &report.defects {
+        println!("  Defect: {}", defect.description());
+    }
+    for note in &report.coverage {
+        println!("  Coverage: {note}");
+    }
+    for object in &report.unused {
+        println!("  Info: no known references to {object}");
+    }
+}
+
+fn health_status(defect_count: usize) -> ExitCode {
+    if defect_count == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(3)
+    }
+}
+
+fn health(path: PathBuf, structured: bool) -> Result<ExitCode> {
+    if !path.is_dir() {
+        let report = Model::open(&path)?.health();
+        if structured {
+            println!("{}", json!(report));
+        } else {
+            print_health(&report);
+        }
+        return Ok(health_status(report.defects.len()));
+    }
+
+    let root = std::path::absolute(path)?;
+    let history = BackupHistory::scan_for_health(&root)?;
+    let mut warnings = history.warnings;
+    let mut models = Vec::new();
+    let mut checked = 0;
+    let mut defect_count = 0;
+    for snapshot in history.snapshots {
+        for source in snapshot.models {
+            let model = match source.open() {
+                Ok(model) => model,
+                Err(error) => {
+                    warnings.push(error.to_string());
+                    continue;
+                }
+            };
+            let report = model.health();
+            checked += 1;
+            defect_count += report.defects.len();
+            if structured {
+                let source = serde_json::to_value(source)
+                    .map_err(|e| Error::Invalid(format!("could not serialize backup path: {e}")))?;
+                models.push(json!({"date":snapshot.date,"model":source,"report":report}));
+            } else {
+                println!(
+                    "{}  {}  ({})",
+                    snapshot.date,
+                    source.name,
+                    source.label_under(&root)
+                );
+                print_health(&report);
+            }
+        }
+    }
+    if structured {
+        println!("{}", json!({"models":models,"warnings":warnings}));
+    } else {
+        println!("Models checked: {checked}. Total defects: {defect_count}.");
+        for warning in &warnings {
+            eprintln!("Incomplete scan: {warning}");
+        }
+    }
+    Ok(if warnings.is_empty() {
+        health_status(defect_count)
+    } else {
+        ExitCode::FAILURE
+    })
 }
 
 fn timeline(
@@ -343,7 +434,7 @@ fn main() -> ExitCode {
     let opts = Options::parse();
     let json = opts.json;
     match run(opts) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(e) => {
             if json {
                 eprintln!("{}", json!({"error":e.to_string()}));

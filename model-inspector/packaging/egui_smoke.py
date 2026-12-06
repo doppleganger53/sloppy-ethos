@@ -289,19 +289,51 @@ def dependency_workflow(gui, package):
     gui.keys("+{F10}")
     gui.press("Referenced by")
     gui.press("Ref timer (timers[0])")
-    gui.press("screens[0].widgets[1]")
-    gui.shown("No further decoded objects reference this object.")
+    widget = "Value (screens[0].widgets[1])"
+    gui.press(widget)
+    gui.shown("No known references to this object.")
+    gui.press("References")
+    gui.shown("screens[0].widgets[1].source")
+    gui.shown("Returns to an earlier step.")
+    gui.press("Referenced by")
     gui.press("Back")
-    gui.shown("screens[0].widgets[1]")
+    gui.shown(widget)
     gui.press("Close")
     wait(lambda: gui.api.GetFocusedElement().CurrentName == sensor, "dependency modal returns focus to the selected row")
     gui.keys("{VK_APPS}")
-    gui.shown("No further decoded references from this object.")
+    gui.shown("No known references from this object.")
     gui.press("Close")
     gui.press("Dependencies")
-    gui.shown("No further decoded references from this object.")
+    gui.shown("No known references from this object.")
     gui.press("Close")
     print("Default GUI followed Repeated sensor 1 to timer 0 and its screen widget, then returned.", flush=True)
+
+
+def health_workflow(gui, package, scratch, evidence):
+    gui.press("Health check")
+    gui.shown("Defects: 0")
+    gui.press("Close")
+    # Preserve the envelope and alter just the timer's telemetry member in a scratch copy.
+    source = package / "fixtures/layout-references.bin"
+    path = "timers[0].start_condition"
+    cli = package / "ethos-model.exe"
+    fields = json.loads(subprocess.check_output([cli, "inspect", source, "--json"]))["fields"]
+    offset = next(f["range"]["start"] for f in fields if f["path"] == path)
+    raw = bytearray(source.read_bytes())
+    raw[offset + 2:offset + 4] = (2).to_bytes(2, "little")
+    raw[14:16] = crc_hqx(raw[16:], 0).to_bytes(2, "little")
+    broken = scratch / "missing-sensor.bin"
+    broken.write_bytes(raw)
+    gui.shortcut_dialog("^o", OPEN, broken)
+    gui.shown(broken.name)
+    gui.press("Health check")
+    gui.shown("Defects: 1")
+    gui.containing(path, "missing telemetry.sensors[2]")
+    gui.capture(evidence, "egui-health.png")
+    gui.press(f"Show {path}")
+    wait(lambda: f"Field: {path}," in gui.api.GetFocusedElement().CurrentName, "focus on referring timer field")
+    assert broken.read_bytes() == raw
+    print("Health check located the missing sensor and selected the timer field.", flush=True)
 
 
 def moved_sensor_workflow(gui, package, earlier, scratch):
@@ -494,6 +526,7 @@ def main():
         with launch(exe, scratch, env) as gui:
             repair_workflow(gui, package, before, after, scratch, runtime, evidence)
             dependency_workflow(gui, package)
+            health_workflow(gui, package, scratch, evidence)
             moved_sensor_workflow(gui, package, after, scratch)
             ambiguous_workflow(gui, package, scratch)
             history_workflow(gui, before, after, scratch)

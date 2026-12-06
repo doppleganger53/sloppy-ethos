@@ -1,6 +1,7 @@
 use crate::session::{Session, Target};
 use eframe::egui::{self, Ui};
-use ethos_model::Dependencies;
+use ethos_model::{Dependencies, DependencyLink, HealthReport, ReferenceStatus};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
@@ -12,35 +13,47 @@ struct DependencyBrowser {
 }
 
 impl DependencyBrowser {
-    fn links(&self) -> impl Iterator<Item = &String> {
-        let edges = if self.incoming {
-            &self.graph.incoming
+    fn current(&self) -> &str {
+        self.path.last().expect("dependency root")
+    }
+
+    fn links(&self) -> BTreeMap<&str, Vec<&DependencyLink>> {
+        let mut groups = BTreeMap::<&str, Vec<_>>::new();
+        for link in &self.graph.links {
+            let (here, next) = if self.incoming {
+                (&link.target, &link.owner)
+            } else {
+                (&link.owner, &link.target)
+            };
+            if here == self.current() {
+                groups.entry(next).or_default().push(link);
+            }
+        }
+        groups
+    }
+
+    fn follow(&mut self, next: String) {
+        if let Some(index) = self.path.iter().position(|step| step == &next) {
+            self.path.truncate(index + 1);
         } else {
-            &self.graph.outgoing
-        };
-        edges
-            .get(self.path.last().expect("dependency root"))
-            .into_iter()
-            .flatten()
-            .filter(|next| !self.path.contains(next))
+            self.path.push(next);
+        }
+        self.take_focus = true;
     }
 
     fn show(&mut self, ui: &mut Ui) {
         ui.heading("Dependencies");
-        let previous_direction = self.incoming;
         ui.horizontal_wrapped(|ui| {
             let first = ui.radio_value(&mut self.incoming, false, "References");
+            let second = ui.radio_value(&mut self.incoming, true, "Referenced by");
             if std::mem::take(&mut self.take_focus) {
-                first.request_focus();
+                if self.incoming { second } else { first }.request_focus();
             }
-            ui.radio_value(&mut self.incoming, true, "Referenced by");
         });
 
-        if self.incoming != previous_direction {
-            self.path.truncate(1);
-        }
         let mut follow = None;
         egui::ScrollArea::vertical()
+            .id_salt((self.current(), self.incoming))
             .max_height((ui.ctx().content_rect().height() - 230.0).max(60.0))
             .show(ui, |ui| {
                 if self.path.len() > 1 {
@@ -48,50 +61,118 @@ impl DependencyBrowser {
                         .iter()
                         .map(|node| self.graph.label(node))
                         .collect::<Vec<_>>()
-                        .join(" → ");
-                    ui.label(trail);
+                        .join(" › ");
+                    ui.label(format!("Visited · {trail}"));
                 }
-                ui.strong(self.graph.label(self.path.last().expect("dependency root")));
-                let mut shown = false;
-                for next in self.links() {
-                    shown = true;
-                    if ui
-                        .add(egui::Button::new(self.graph.label(next)).wrap())
-                        .clicked()
-                    {
-                        follow = Some(next.clone());
+                ui.strong(self.graph.label(self.current()));
+                let groups = self.links();
+                if groups.is_empty() {
+                    ui.label(if self.incoming {
+                        "No known references to this object."
+                    } else {
+                        "No known references from this object."
+                    });
+                }
+                for (next, links) in groups {
+                    ui.separator();
+                    if next == self.current() {
+                        ui.label("This object references itself.");
+                    } else {
+                        if ui
+                            .add(egui::Button::new(self.graph.label(next)).wrap())
+                            .clicked()
+                        {
+                            follow = Some(next.to_owned());
+                        }
+                        if self.path.iter().any(|step| step == next) {
+                            ui.label("Returns to an earlier step.");
+                        }
+                    }
+                    for link in links {
+                        match link.status {
+                            ReferenceStatus::Resolved => {
+                                ui.label(&link.field);
+                            }
+                            ReferenceStatus::Missing => {
+                                ui.label(format!("{} · missing target", link.field));
+                            }
+                            ReferenceStatus::Unknown => {
+                                ui.label(format!("{} · unresolved target", link.field));
+                            }
+                        }
                     }
                 }
-                if !shown {
-                    ui.label(if self.incoming {
-                        "No further decoded objects reference this object."
-                    } else {
-                        "No further decoded references from this object."
-                    });
-                }
-                if !self.graph.notes.is_empty() {
-                    ui.collapsing("Dependency coverage", |ui| {
-                        for note in &self.graph.notes {
-                            ui.label(note);
-                        }
-                    });
-                }
+                coverage(ui, &self.graph.notes);
             });
         if let Some(child) = follow {
-            self.path.push(child);
+            self.follow(child);
         }
         if ui
             .add_enabled(self.path.len() > 1, egui::Button::new("Back"))
             .clicked()
         {
             self.path.pop();
+            self.take_focus = true;
         }
     }
+}
+
+fn coverage(ui: &mut Ui, notes: &[String]) {
+    ui.separator();
+    ui.label("Only decoded model references are checked. Other uses may exist.");
+    if !notes.is_empty() {
+        ui.collapsing(format!("Coverage limits ({})", notes.len()), |ui| {
+            for note in notes {
+                ui.label(note);
+            }
+        });
+    }
+}
+
+fn health_results(ui: &mut Ui, report: &HealthReport) -> Option<String> {
+    let mut inspect = None;
+    ui.strong(format!("Defects: {}", report.defects.len()));
+    for defect in &report.defects {
+        ui.separator();
+        ui.label(defect.description());
+        for path in defect.fields() {
+            if ui
+                .add(egui::Button::new(format!("Show {path}")).wrap())
+                .clicked()
+            {
+                inspect = Some(path);
+            }
+        }
+    }
+    coverage(ui, &report.coverage);
+    if !report.unused.is_empty() {
+        ui.collapsing(
+            format!(
+                "Apparently unused ({}) · information only",
+                report.unused.len()
+            ),
+            |ui| {
+                ui.label(
+                    "No known incoming references. Check for other uses before removing an object.",
+                );
+                for path in &report.unused {
+                    if ui
+                        .add(egui::Button::new(format!("Show {path}")).wrap())
+                        .clicked()
+                    {
+                        inspect = Some(path.clone());
+                    }
+                }
+            },
+        );
+    }
+    inspect
 }
 
 #[derive(Default)]
 pub struct Tools {
     dependencies: Option<DependencyBrowser>,
+    health: Option<HealthReport>,
     validation: Option<Receiver<String>>,
     report: Option<(&'static str, String)>,
     focus_report: bool,
@@ -123,23 +204,30 @@ impl Tools {
         frame: &eframe::Frame,
         session: &Session,
         selected: Option<&Target>,
-    ) {
+    ) -> Option<String> {
         let ctx = ui.ctx().clone();
-        let (dependencies_button, validation_button) = ui
+        let (dependencies_button, health_button, validation_button) = ui
             .horizontal_wrapped(|ui| {
                 let dependencies =
                     ui.add_enabled(selected.is_some(), egui::Button::new("Dependencies"));
+                let health = ui.button("Health check");
                 let validation = ui.add_enabled(
                     session.last_export.is_some() && self.validation.is_none(),
                     egui::Button::new("Validate in ETHOS…"),
                 );
-                (dependencies, validation)
+                (dependencies, health, validation)
             })
             .inner;
 
         if dependencies_button.clicked() {
             if let Some(target) = selected {
                 self.open_dependencies(session, target);
+            }
+        }
+        if health_button.clicked() {
+            match session.health() {
+                Ok(report) => self.health = Some(report),
+                Err(message) => self.set_report("Model health", message),
             }
         }
         if validation_button.clicked() {
@@ -181,6 +269,34 @@ impl Tools {
                 self.dependencies = None;
                 self.restore_row_focus = true;
             }
+        } else if let Some(report) = &self.health {
+            let modal = egui::Modal::new(egui::Id::unique("inspector_health")).show(&ctx, |ui| {
+                ui.set_width(width);
+                ui.heading("Model health");
+                let inspect = egui::ScrollArea::vertical()
+                    .max_height((ctx.content_rect().height() - 160.0).max(60.0))
+                    .show(ui, |ui| {
+                        ui.label(if session.has_edits() {
+                            "Current model with staged edits"
+                        } else {
+                            "Current model"
+                        });
+                        health_results(ui, report)
+                    })
+                    .inner;
+                let close = ui.button("Close");
+                if health_button.clicked() {
+                    close.request_focus();
+                }
+                (inspect, close.clicked())
+            });
+            if modal.inner.0.is_some() || modal.inner.1 || modal.should_close() {
+                self.health = None;
+                if modal.inner.0.is_none() {
+                    health_button.request_focus();
+                }
+                return modal.inner.0;
+            }
         } else if let Some((title, message)) = &self.report {
             let modal =
                 egui::Modal::new(egui::Id::unique("inspector_tool_report")).show(&ctx, |ui| {
@@ -198,12 +314,15 @@ impl Tools {
             if modal.inner || modal.should_close() {
                 if *title == "ETHOS validation" {
                     validation_button.request_focus();
+                } else if *title == "Model health" {
+                    health_button.request_focus();
                 } else {
                     self.restore_row_focus = true;
                 }
                 self.report = None;
             }
         }
+        None
     }
 
     fn set_report(&mut self, title: &'static str, text: String) {
@@ -232,27 +351,37 @@ impl Tools {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::{BTreeMap, BTreeSet};
 
     #[test]
-    fn dependency_navigation_omits_ancestors_but_keeps_other_links() {
-        let browser = DependencyBrowser {
+    fn dependency_navigation_keeps_cycle_edges_visible_and_bounds_the_trail() {
+        let link = |owner: &str, target: &str| DependencyLink {
+            owner: owner.into(),
+            field: format!("{owner}.source"),
+            target: target.into(),
+            status: ReferenceStatus::Resolved,
+        };
+        let mut browser = DependencyBrowser {
             graph: Dependencies {
-                names: BTreeMap::new(),
-                outgoing: BTreeMap::from([(
-                    "second".into(),
-                    BTreeSet::from(["root".into(), "second".into(), "third".into()]),
-                )]),
-                incoming: BTreeMap::new(),
-                notes: vec![],
+                links: vec![
+                    link("root", "second"),
+                    link("second", "root"),
+                    link("second", "second"),
+                    link("second", "third"),
+                ],
+                ..Dependencies::default()
             },
-            path: vec!["root".into(), "second".into()],
+            path: vec!["root".into()],
             incoming: false,
             take_focus: false,
         };
+        browser.follow("second".into());
         assert_eq!(
-            browser.links().map(String::as_str).collect::<Vec<_>>(),
-            ["third"]
+            browser.links().into_keys().collect::<Vec<_>>(),
+            ["root", "second", "third"]
         );
+        browser.incoming = true;
+        assert_eq!(browser.links()["root"][0].field, "root.source");
+        browser.follow("root".into());
+        assert_eq!(browser.path, ["root"]);
     }
 }
