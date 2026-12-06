@@ -14,22 +14,11 @@ the check and the result to look for.
 
 ## Verification
 
-Check all items that apply to touched files (see `AGENTS.md` validation matrix):
+<!-- Select checks by the work in AGENTS.md, under Validation Matrix.
+Include packaged desktop checks for Inspector UI or packaging changes. -->
 
-- [ ] Lua changes: list the affected script, files parsed, local tests run
-  (e.g. `python -m pytest scripts/SensorList/tests -q` for SensorList), and
-  the matching runtime check or coverage gap.
-- [ ] Documentation changes:
-  - `python -m pytest tests/test_docs_commands.py tests/test_docs_contracts.py -q`
-- [ ] Build/tooling changes:
-  - `python -m pytest tests/test_build_py.py -q`
-- [ ] Broad/cross-cutting changes:
-  - `python -m pytest -q`
-- [ ] Packaging/build command run for touched project(s), as needed:
-  - `python tools/build.py --project SensorList --dist`
-  - `python tools/build.py --project ethos_events --dist`
-- [ ] UI/input changes: describe the interaction and observed result on the
-  named simulator or radio, or identify what still needs checking.
+- What could regress?
+- Which checks ran, on what inputs or target, and with what result?
 
 ## Notes
 

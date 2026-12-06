@@ -19,7 +19,7 @@ review it.” The draft stays local. You decide whether to paste the idea into a
    and find the open issue for the change. If a new issue is needed, review a
    local draft and submit it when ready. If you started from the parent
    `EthosLua` workspace, read its `AGENTS.md` and enter `sloppy-ethos/`.
-2. Ask the assistant to prepare the [issue branch](AGENTS.md#branching-conventions)
+2. Ask the assistant to prepare the [issue branch](docs/DEVELOPMENT.md#branch-roles-and-naming)
    and run the [startup checks](AGENTS.md#required-startup-workflow). A branch
    keeps this contribution together while you try it.
 3. Keep the change focused. Ask the assistant to follow the project's
@@ -38,25 +38,20 @@ review it.” The draft stays local. You decide whether to paste the idea into a
    Check the displayed changes, paste your reviewed description, and submit it.
 6. Link the issue. Use a closing keyword such as `Closes #29` when the PR
    resolves it, or `Refs #29` for partial work. Maintainers handle review and
-   [merge](AGENTS.md#pr-merge-strategy), then follow the
+   [merge](docs/DEVELOPMENT.md#branch-roles-and-naming), then follow the
    [release workflow](docs/DEVELOPMENT.md#release-workflow) for publication.
 
 ## Reference Checkouts
 
-- Sibling directories in the parent `EthosLua` workspace are references, not
-  part of this repo.
-- Update reference repos only with commands scoped to that checkout, for
-  example `git -C ../ETHOS-Feedback-Community pull --ff-only`.
-- Treat reference projects as read-only evidence unless an issue or user request
-  explicitly calls for updating them.
-- Verify license and attribution before copying reference code, docs, or assets
-  into `sloppy-ethos`.
+Keep sibling projects read-only unless the user requests an update.
+Follow the [workspace boundary](docs/DEVELOPMENT.md#parent-workspace-boundary)
+and verify license and attribution before reusing material.
 
 ## Documentation Changes
 
 - Follow the [validation matrix](AGENTS.md#validation-matrix); documentation
   changes are complete when the relevant checks pass. Include the results in
-  the PR `Verification` checklist.
+  the PR `Verification` section.
 - Follow [release guardrails](AGENTS.md#release-and-versioning-guardrails) for
   published download links; do not advertise unreleased script artifacts.
 - Put script-owned tests under `scripts/{ProjectName}/tests/`; keep generic
@@ -66,8 +61,9 @@ review it.” The draft stays local. You decide whether to paste the idea into a
 
 ## Bug Report Quality
 
-Follow [bug issue hygiene](AGENTS.md#bug-issue-hygiene) for templates, labels,
-runtime details, and stable screenshot links.
+Use the [bug report template](.github/ISSUE_TEMPLATE/bug_report.md) and the
+`bug` label. Include the affected runtime and version. Sanitize diagnostics
+and use GitHub uploads or stable raw links for screenshots.
 
 ## Commit Guidance
 

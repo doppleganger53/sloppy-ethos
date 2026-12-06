@@ -84,7 +84,9 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     parser.add_argument("--issue-number")
     parser.add_argument("--issue-kind", choices=sorted(ISSUE_KIND_TO_PREFIX))
     parser.add_argument("--slug")
-    parser.add_argument("--target-branch", help="Require this exact issue or release branch in a clean worktree.")
+    parser.add_argument("--target-branch", help="Require this verified branch name. Defaults to the issue branch.")
+    parser.add_argument("--resume", action="store_true",
+                        help="Confirm all local changes were reviewed and belong to this issue. Excludes releases.")
     parser.add_argument("--release-kind", choices=RELEASE_KINDS)
     parser.add_argument("--release-repo", help="GitHub OWNER/REPO holding the script release gate issues.")
     parser.add_argument("--project")
@@ -130,7 +132,7 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
             if args.project or args.script_gate_issue:
                 parser.error("--project and --script-gate-issue require --release-kind.")
     else:
-        if args.issue_number or args.issue_kind or args.slug or args.target_branch is not None:
+        if args.issue_number or args.issue_kind or args.slug or args.target_branch is not None or args.resume:
             parser.error("--mode non-issue does not accept issue-specific arguments.")
         if args.release_kind or args.release_repo or args.project or args.script_gate_issue:
             parser.error("--mode non-issue does not accept release-specific arguments.")
@@ -172,24 +174,31 @@ def run_preflight(args: argparse.Namespace) -> int:
             return 2
 
         target = getattr(args, "target_branch", None)
-        if target is not None:
-            if branch != target:
-                print(f"Result: BLOCKED\nExpected branch: {target}. Select its worktree before editing.")
-                return 2
-            if dirty:
-                print("Result: BLOCKED\nThe target worktree contains changes. Identify their owner before editing.")
-                return 2
-            try:
-                upstream = run_git(["for-each-ref", "--format=%(upstream)", f"refs/heads/{branch}"])
-                if upstream:
-                    run_git(["rev-parse", "--verify", f"{upstream}^{{commit}}"])
-            except RuntimeError as exc:
-                print(f"Result: BLOCKED\nCould not verify the tracking ref: {exc}")
-                return 2
+        if target is None:
+            target = recommended
+        if branch != target:
+            print(f"Result: BLOCKED\nExpected branch: {target}. Select its worktree before editing.")
+            return 2
+        resume = getattr(args, "resume", False)
+        if resume and (release_kind or branch.startswith("release/")):
+            print("Result: BLOCKED\nReleases require a clean worktree and cannot use --resume.")
+            return 2
+        if dirty and not resume:
+            print("Result: BLOCKED\nThe target worktree contains changes. Identify their owner before editing.")
+            return 2
+        try:
+            upstream = run_git(["for-each-ref", "--format=%(upstream)", f"refs/heads/{branch}"])
             if upstream:
-                print(f"Local tracking ref: {upstream}. Verify its remote and live branch before syncing.")
-            else:
-                print("No upstream configured. Skip pull.")
+                run_git(["rev-parse", "--verify", f"{upstream}^{{commit}}"])
+        except RuntimeError as exc:
+            print(f"Result: BLOCKED\nCould not verify the tracking ref: {exc}")
+            return 2
+        if dirty:
+            print("Resuming edits declared to belong to this issue. Do not pull into this worktree.")
+        elif upstream:
+            print(f"Local tracking ref: {upstream}. Verify its remote and live branch before syncing.")
+        else:
+            print("No upstream configured. Skip pull.")
 
         if release_kind == "script":
             try:
@@ -204,11 +213,6 @@ def run_preflight(args: argparse.Namespace) -> int:
                     print(f"- #{issue_number}: {title} ({url})")
                 return 2
 
-        if branch != recommended and target is None:
-            print("Result: PASS_WITH_WARNING")
-            print(f"Current branch differs from recommended branch '{recommended}'.")
-            return 0
-
         print("Result: PASS")
         return 0
 
@@ -217,7 +221,7 @@ def run_preflight(args: argparse.Namespace) -> int:
     print(f"Worktree dirty: {'yes' if dirty else 'no'}")
     print("Result: PASS")
     if branch == "main":
-        print("Reminder: Non-issue work on 'main' is allowed, but ask the user before mutating files.")
+        print("Reminder: Use a local working branch for edits unless the user explicitly authorizes 'main'.")
     return 0
 
 

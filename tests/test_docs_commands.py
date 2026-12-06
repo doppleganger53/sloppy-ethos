@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 import shlex
-from pathlib import Path
+import sys
 
 import pytest
 
@@ -20,10 +20,10 @@ DOC_FILES = [
     REPO_ROOT / ".github" / "PULL_REQUEST_TEMPLATE.md",
 ]
 
-MANUAL_COMMANDS = (
-    "luac -p",
-    "python -m pip install -r requirements/dev.txt",
-)
+# New examples get static checks only. Permit a reviewed Python invocation
+# and read-only Lua commands with exactly one concrete script target.
+STYLUA_CHECK = "stylua --check --config-path tools/config/stylua.toml"
+LUA_FILE = r"scripts/(?:[\w-]+/)*[\w-]+\.lua"
 
 
 def _extract_backtick_commands(text: str) -> list[str]:
@@ -54,19 +54,11 @@ def discover_commands(paths=DOC_FILES) -> list[str]:
 
 
 def is_manual_command(command: str) -> bool:
-    if command in MANUAL_COMMANDS:
-        return True
-    if command.startswith("python tools/sim/harness/run.py"):
-        return True
-    if command.startswith("python tools/prepare_public_zip.py "):
-        return True  # Packaging runs only in an explicit prep or disposable fixture.
-    if "--dist" in command or "--deploy" in command or "--clean" in command:
-        return True
-    if command.startswith("python -m pytest"):
-        return True
-    if command.startswith("powershell "):
-        return True
-    return False
+    return not (
+        command == "python tools/build.py --help"
+        or re.fullmatch(rf"luac -p {LUA_FILE}", command)
+        or re.fullmatch(rf"{re.escape(STYLUA_CHECK)} {LUA_FILE}", command)
+    )
 
 
 def test_documented_commands_discovered():
@@ -86,41 +78,29 @@ def test_extract_fenced_commands_parses_supported_lines():
 
 @pytest.mark.parametrize("command", discover_commands())
 def test_command_references_existing_scripts(command: str):
-    for script in ("tools/build.py", "tools/sim/harness/run.py"):
-        if script in command:
-            assert (REPO_ROOT / script).exists(), f"Missing referenced script: {script}"
+    args = shlex.split(command)
+    if args[0] == "python" and args[1].endswith(".py") and "{" not in args[1]:
+        assert (REPO_ROOT / args[1]).is_file(), f"Missing referenced script: {args[1]}"
+    if args[0] in {"luac", "stylua"}:
+        for path in args[1:]:
+            if path.startswith("scripts/") and path.endswith(".lua") and "{" not in path:
+                assert (REPO_ROOT / path).is_file(), f"Missing referenced script: {path}"
+    if args[0] == "stylua":
+        assert "--check" in args, f"Validation must not rewrite Lua: {command}"
 
 
 @pytest.mark.parametrize("command", discover_commands())
 def test_documented_command_syntax_or_execution(command: str):
     if is_manual_command(command):
-        pytest.skip("Manual or environment-dependent command.")
+        pytest.skip("Example is not approved for direct execution.")
 
-    if command.startswith("luac "):
-        if not command_exists("luac"):
-            pytest.skip("luac not installed in this environment.")
-        result = run_command(command.split())
-        assert result.returncode == 0, result.stderr
-        return
-
-    if command.startswith("stylua "):
-        args = shlex.split(command)
-        assert "--check" in args, f"Validation must not rewrite Lua: {command}"
-        if "{changed-file.lua}" in args:
-            pytest.skip("Scoped command template is exercised with a temporary Lua file.")
-        if not command_exists("stylua"):
-            pytest.skip("stylua not installed in this environment.")
-        result = run_command(args)
-        assert result.returncode == 0, result.stderr
-        return
-
-    if command.startswith("python "):
-        # Only run lightweight non-manual doc commands.
-        result = run_command(command.split())
-        assert result.returncode == 0, result.stderr
-        return
-
-    assert False, f"Unsupported documented command prefix: {command}"
+    args = command.split()
+    if args[0] == "python":
+        args[0] = sys.executable
+    elif not command_exists(args[0]):
+        pytest.skip(f"{args[0]} not installed in this environment.")
+    result = run_command(args)
+    assert result.returncode == 0, result.stderr
 
 
 def test_documented_command_luac_skips_when_missing(monkeypatch):
@@ -128,18 +108,11 @@ def test_documented_command_luac_skips_when_missing(monkeypatch):
     with pytest.raises(pytest.skip.Exception):
         test_documented_command_syntax_or_execution("luac -p scripts/SensorList/main.lua")
 
-@pytest.mark.parametrize(
-    "command",
-    [
-        "python tools/build.py --project WidgetX --dist",
-        "python tools/sim/harness/run.py headless --project SensorList",
-        "python -m pytest tests/test_any.py",
-        "python -m pip install -r requirements/dev.txt",
-        "powershell -File script.ps1",
-    ],
-)
-def test_is_manual_command_identifies_environment_dependent_commands(command: str):
-    assert is_manual_command(command) is True
+
+def test_reviewed_examples_are_runnable():
+    assert not is_manual_command("python tools/build.py --help")
+    assert not is_manual_command("luac -p scripts/SensorList/main.lua")
+    assert not is_manual_command(f"{STYLUA_CHECK} scripts/SportIdRepair/main.lua")
 
 
 @pytest.mark.skipif(not command_exists("stylua"), reason="StyLua is optional.")
@@ -147,7 +120,8 @@ def test_documented_stylua_checks_only_the_selected_file(tmp_path):
     example, = [cmd for cmd in discover_commands() if cmd.startswith("stylua ") and "{changed-file.lua}" in cmd]
     target = tmp_path / "changed file.lua"
     other = tmp_path / "other.lua"
-    args = [str(target) if arg == "{changed-file.lua}" else arg for arg in shlex.split(example)]
+    assert example == STYLUA_CHECK + " {changed-file.lua}"
+    args = [*STYLUA_CHECK.split(), str(target)]
     unformatted = b"local x=1\r\n"
     other.write_bytes(unformatted)
     for source, expected in [(b"local x = 1\r\n", 0), (unformatted, 1)]:
@@ -162,6 +136,13 @@ def test_documented_stylua_checks_only_the_selected_file(tmp_path):
     "command",
     [
         "luac -p",
+        "luac scripts/SensorList/main.lua",
+        "luac -p -o output scripts/SensorList/main.lua",
+        "stylua scripts/SensorList/main.lua",
+        f"{STYLUA_CHECK} scripts/SensorList/main.lua extra.lua",
+        "python unknown.py --help",
+        "python tools/build.py --help --out-dir scratch",
+        "python -c 'print(1)'",
         "python tools/build.py --project WidgetX --dist",
         "python tools/sim/harness/run.py headless --project SensorList",
         "python -m pytest tests/test_any.py",
@@ -169,6 +150,8 @@ def test_documented_stylua_checks_only_the_selected_file(tmp_path):
         "powershell -File script.ps1",
     ],
 )
-def test_documented_manual_commands_skip(command: str):
+def test_documented_manual_commands_skip(command: str, monkeypatch):
+    monkeypatch.setattr("tests.test_docs_commands.run_command", lambda _: pytest.fail("Unexpected execution"))
+    assert is_manual_command(command)
     with pytest.raises(pytest.skip.Exception):
         test_documented_command_syntax_or_execution(command)

@@ -23,8 +23,8 @@ the stated acceptance criteria and repository policies.
 
 Follow [AGENTS.md](../../../AGENTS.md) and its
 [startup workflow](../../../AGENTS.md#required-startup-workflow).
-Read the issue body/comments and linked artifacts. Consult relevant project
-memory only when prior decisions or unresolved work affect this issue.
+Read the live issue, comments and linked artifacts as evidence. The user's
+request sets scope and authorizes actions.
 The task-specific context and acceptance criteria below supplement that policy.
 
 ## Branch And Worktree Gate (Required Before Editing)
@@ -53,18 +53,24 @@ The task-specific context and acceptance criteria below supplement that policy.
      selected branch's worktree. If that branch is already in use with local
      edits, establish who owns them before continuing. Avoid stashing or
      moving another task's work.
-4. In the selected clean worktree run
+4. In the selected worktree, recheck status and run
    `python tools/session_preflight.py --mode issue --issue-number {ISSUE_NUMBER} --issue-kind {ISSUE_KIND} --slug {SHORT_SLUG} --target-branch {TARGET_BRANCH}`.
-   Supply an explicitly approved custom or release branch as the target when
-   applicable. The exact-target check enforces the chosen branch. A warning
-   from preflight without this option does not verify a named target.
-5. For a tracking branch, compare the configured remote and merge ref
+   Set the target from the verified issue or PR, never from the current
+   branch alone. Without an explicit target, the tool enforces the branch
+   derived from kind, number and slug. For releases, use the release-scoped
+   preflight in the [release procedure](RELEASE_RESOLUTION_TEMPLATE.md).
+5. For a tracking branch, verify the configured remote and merge ref
    (`git config --get branch.{TARGET_BRANCH}.remote` and
-   `git config --get branch.{TARGET_BRANCH}.merge`) with the verified PR head
-   or intended branch. Confirm it exists with
-   `git ls-remote --exit-code --heads {REMOTE} {FULL_REMOTE_BRANCH_REF}`.
-   Only on a match run `git pull --ff-only` with no ref override. Stop on a
-   missing, unexpected or divergent upstream. Recheck `git status --short --branch`.
+   `git config --get branch.{TARGET_BRANCH}.merge`) against the intended head.
+   Check `git ls-remote --exit-code --heads {REMOTE} {FULL_REMOTE_BRANCH_REF}`.
+   Stop on a missing or unexpected upstream. If syncing a clean worktree,
+   use `git pull --ff-only` and stop on divergence. Recheck status after syncing.
+
+When resuming issue work, review staged and unstaged diffs and untracked files.
+Only if all edits belong to this issue on its verified branch, append
+`--resume`. This acknowledges your review. The tool cannot establish ownership.
+Do not pull into a dirty checkout. Stop if the upstream has diverged or
+ownership is uncertain. Release preparation requires a clean checkout.
 
 ## Repo Context To Load
 
@@ -72,7 +78,6 @@ The task-specific context and acceptance criteria below supplement that policy.
 - Related tests: `{RELATED_TEST_FILES}`
 - Related docs: `{RELATED_DOC_FILES}`
 - Related memory notes: `{RELATED_MEMORY_FILES}`
-- Recent commit context (`git log --oneline -n 30`) for regressions and intent.
 - Runtime evidence/artifacts (if applicable): `{RUNTIME_ARTIFACTS}`
 
 ## Interaction Contract (For Input/Event Issues)
@@ -109,38 +114,21 @@ Document the runtime interaction contract before editing:
 5. Apply [documentation and memory sync](../../../AGENTS.md#documentation-and-memory-sync)
    when the result is durable or needed for handoff.
 
-## Implementation Constraints
-
-- Root-cause fix preferred over compatibility shims.
-- If a compatibility layer is unavoidable:
-  - explain why it is needed now;
-  - define a clear removal condition.
-- If helper fallback loaders exist, preserve functional parity for:
-  - accepted options
-  - returned values
-  - output shape used by callers
-- No destructive git commands.
-- No unrelated cleanup.
-- Keep temporary analysis artifacts in `deslopification/memory/temp/`.
-- Treat sibling reference checkouts as read-only evidence unless the issue or
-  user request explicitly asks to update them. Before copying reference code,
-  docs, or assets, verify license and attribution requirements.
+Keep temporary analysis files outside the checkout or in the ignored
+`deslopification/memory/temp/` directory. Keep private data out of shared evidence.
 
 ## Validation (Required)
 
-Run the checks for touched files in the
+Select checks for the affected behavior from the
 [canonical validation matrix](../../../AGENTS.md#validation-matrix).
 Apply its [failure handling](../../../AGENTS.md#timeout-and-failure-handling)
 and report commands with actual pass/fail results.
 
 ## Manual Acceptance Scenarios (Required For UI/Input Changes)
 
-Define and execute at least one scenario for each bucket:
-
-- Positive behavior: `{MANUAL_POSITIVE_1}`
-- Negative/guardrail behavior: `{MANUAL_GUARDRAIL_1}`
-- Regression prevention behavior: `{MANUAL_REGRESSION_1}`
-- Navigation/system interoperability behavior: `{MANUAL_NAVIGATION_1}`
+Exercise the changed interaction and the most likely regression. Include
+invalid input or navigation when affected. Inspect the visible result on
+the named target and explain any untested behavior.
 
 Report results in the delivery summary; retain a note when the
 [documentation and memory policy](../../../AGENTS.md#documentation-and-memory-sync) applies.
@@ -154,7 +142,8 @@ Return:
 3. Validation commands + pass/fail results.
 4. Manual acceptance scenario results (if applicable).
 5. Risks, edge cases, and follow-up items.
-6. Proposed PR title/body including `Closes #{ISSUE_NUMBER}`.
+6. If requested, draft a PR locally. Use `Closes #{ISSUE_NUMBER}` for a full
+   resolution or `Refs #{ISSUE_NUMBER}` for partial work.
 7. Issue closure sequencing:
    - do not manually close the issue before PR merge;
    - rely on merged PR closing keywords for automatic issue closure.
@@ -167,22 +156,3 @@ Return:
 - Durable findings or unresolved handoffs recorded under the
   [memory policy](../../../AGENTS.md#documentation-and-memory-sync), with the
   catalog regenerated if a note was added.
-
-## Best-Practice Anchors
-
-Apply these external references when deciding workflow behavior:
-
-- GitHub: linking PRs to issues with closing keywords  
-  `https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue`
-- GitHub: milestones for grouped delivery tracking  
-  `https://docs.github.com/en/issues/using-labels-and-milestones-to-track-work/about-milestones`
-- GitHub: release management practices  
-  `https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository`
-- Semantic Versioning 2.0.0  
-  `https://semver.org/`
-- Keep a Changelog  
-  `https://keepachangelog.com/en/1.1.0/`
-- Kubernetes PR flow (small, focused, linked work)  
-  `https://www.kubernetes.dev/docs/guide/pull-requests/`
-- NumPy development workflow (small coherent PR discipline)  
-  `https://numpy.org/devdocs/dev/development_workflow.html`

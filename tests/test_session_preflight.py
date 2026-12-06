@@ -98,8 +98,8 @@ def test_release_target_and_detached_head(issue_checkout, capsys):
             "--slug", "prepare-release", "--release-kind", "repo"]
     git = preflight.run_git
     git(["switch", "-c", release])
-    assert preflight.main(args) == 0
-    assert "PASS_WITH_WARNING" in capsys.readouterr().out
+    assert preflight.main(args) == 2
+    assert "Expected branch" in capsys.readouterr().out
     exact = [*args, "--target-branch", release]
     assert preflight.main(exact) == 0
     assert "Result: PASS\n" in capsys.readouterr().out
@@ -107,8 +107,10 @@ def test_release_target_and_detached_head(issue_checkout, capsys):
     draft.write_text("previous task", encoding="utf-8")
     assert preflight.main(exact) == 2
     assert "contains changes" in capsys.readouterr().out
+    assert preflight.main([*exact, "--resume"]) == 2
+    assert "cannot use --resume" in capsys.readouterr().out
     git(["switch", "--detach"])
-    assert preflight.main(exact) == 2
+    assert preflight.main([*exact, "--resume"]) == 2
     assert "Detached HEAD" in capsys.readouterr().out
     assert draft.read_text(encoding="utf-8") == "previous task"
 
@@ -133,42 +135,28 @@ def test_issue_mode_blocks_on_main(monkeypatch, capsys):
     assert "Prepare the issue worktree from a verified base" in output
 
 
-def test_issue_mode_passes_on_recommended_branch(monkeypatch, capsys):
-    monkeypatch.setattr(preflight, "get_current_branch", lambda: "feature/16-memory-optimization")
-    monkeypatch.setattr(preflight, "is_worktree_dirty", lambda: False)
-    args = Namespace(
-        mode="issue",
-        issue_number="16",
-        issue_kind="enhancement",
-        slug="memory-optimization",
-        release_kind=None,
-        project=None,
-        script_gate_issue=[],
-    )
-    result = preflight.run_preflight(args)
-    output = capsys.readouterr().out
-    assert result == 0
-    assert "Result: PASS" in output
-    assert "Current branch: feature/16-memory-optimization" in output
+def test_issue_requires_exact_branch_and_explicit_resume_for_local_edits(issue_checkout, capsys):
+    args = ["--mode", "issue", "--issue-number", "42", "--issue-kind", "bug", "--slug", "test"]
+    git = preflight.run_git
+    assert preflight.main([*args, "--target-branch", "main", "--resume"]) == 2
+    git(["switch", "-c", "fix/42-test"])
+    assert preflight.main(args) == 0
+    draft = issue_checkout / "draft.txt"
+    draft.write_text("in progress", encoding="utf-8")
+    assert preflight.main(args) == 2
+    assert "contains changes" in capsys.readouterr().out
+    assert preflight.main([*args, "--resume"]) == 0
+    assert "Do not pull" in capsys.readouterr().out
+    assert preflight.main([*args, "--release-kind", "repo", "--resume"]) == 2
 
-
-def test_issue_mode_warns_when_branch_differs_from_recommended(monkeypatch, capsys):
-    monkeypatch.setattr(preflight, "get_current_branch", lambda: "fix/16-memory-optimization")
-    monkeypatch.setattr(preflight, "is_worktree_dirty", lambda: False)
-    args = Namespace(
-        mode="issue",
-        issue_number="16",
-        issue_kind="enhancement",
-        slug="memory-optimization",
-        release_kind=None,
-        project=None,
-        script_gate_issue=[],
-    )
-    result = preflight.run_preflight(args)
-    output = capsys.readouterr().out
-    assert result == 0
-    assert "Result: PASS_WITH_WARNING" in output
-    assert "Current branch differs from recommended branch 'feature/16-memory-optimization'." in output
+    git(["switch", "-c", "custom"])
+    assert preflight.main(args) == 2
+    assert preflight.main([*args, "--resume"]) == 2
+    assert "Expected branch: fix/42-test" in capsys.readouterr().out
+    assert preflight.main([*args, "--target-branch", "custom", "--resume"]) == 0
+    git(["switch", "-c", "release/v1.0.0"])
+    assert preflight.main([*args, "--target-branch", "release/v1.0.0", "--resume"]) == 2
+    assert draft.read_text(encoding="utf-8") == "in progress"
 
 
 def test_non_issue_mode_allows_main_with_reminder(monkeypatch, capsys):
@@ -187,7 +175,7 @@ def test_non_issue_mode_allows_main_with_reminder(monkeypatch, capsys):
     output = capsys.readouterr().out
     assert result == 0
     assert "Result: PASS" in output
-    assert "ask the user before mutating files" in output
+    assert "local working branch for edits unless the user explicitly authorizes 'main'" in output
 
 
 def test_non_issue_mode_on_non_main_has_no_mutation_reminder(monkeypatch, capsys):
@@ -207,7 +195,7 @@ def test_non_issue_mode_on_non_main_has_no_mutation_reminder(monkeypatch, capsys
     assert result == 0
     assert "Result: PASS" in output
     assert "Worktree dirty: yes" in output
-    assert "ask the user before mutating files" not in output
+    assert "Reminder:" not in output
 
 
 def test_run_preflight_returns_error_when_git_calls_fail(monkeypatch, capsys):
@@ -304,6 +292,7 @@ def test_parse_args_rejects_invalid_issue_field_formats(argv):
         ["--mode", "non-issue", "--issue-kind", "enhancement"],
         ["--mode", "non-issue", "--slug", "memory-optimization"],
         ["--mode", "non-issue", "--target-branch", "feature/16-memory-optimization"],
+        ["--mode", "non-issue", "--resume"],
     ],
 )
 def test_parse_args_rejects_issue_fields_for_non_issue_mode(argv):
@@ -389,6 +378,7 @@ def test_script_gate_requires_explicit_repository(repo_args):
 
 
 def test_issue_mode_script_release_blocks_when_gate_issue_open(monkeypatch, capsys):
+    monkeypatch.setattr(preflight, "run_git", lambda _args: "")
     monkeypatch.setattr(preflight, "get_current_branch", lambda: "fix/39-repo-release-workflow-failures")
     monkeypatch.setattr(preflight, "is_worktree_dirty", lambda: False)
 
@@ -418,6 +408,7 @@ def test_issue_mode_script_release_blocks_when_gate_issue_open(monkeypatch, caps
 
 
 def test_issue_mode_script_release_passes_when_gate_issue_closed(monkeypatch, capsys):
+    monkeypatch.setattr(preflight, "run_git", lambda _args: "")
     monkeypatch.setattr(preflight, "get_current_branch", lambda: "fix/39-repo-release-workflow-failures")
     monkeypatch.setattr(preflight, "is_worktree_dirty", lambda: False)
     monkeypatch.setattr(

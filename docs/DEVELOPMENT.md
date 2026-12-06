@@ -3,8 +3,8 @@
 ## Repository Policy
 
 [AGENTS.md](../AGENTS.md) is the canonical operational policy. Use its
-[validation matrix](../AGENTS.md#validation-matrix) for the files changed;
-this document describes tooling and release procedures.
+[validation matrix](../AGENTS.md#validation-matrix) for the work being done.
+This document describes tooling and release procedures.
 
 ## Prerequisites
 
@@ -14,16 +14,11 @@ this document describes tooling and release procedures.
 
 ## Parent Workspace Boundary
 
-- `sloppy-ethos/` is the primary implementation repository inside the parent
-  `EthosLua` workspace.
-- A standalone checkout needs no parent. If starting from the parent workspace, read its `AGENTS.md`,
-  then enter `sloppy-ethos/` before running repository commands or applying
-  this repo's policy.
-- Keep sibling reference checkouts outside this repo's Git scope. Use scoped
-  update commands such as `git -C ../ETHOS-Feedback-Community pull --ff-only`.
-- Treat references as read-only evidence unless a user request explicitly asks
-  to update them, and verify license/attribution before copying anything into
-  this repository.
+- Use this checkout for ETHOS scripts, their tooling and the Model Inspector.
+  When starting in EthosLua, follow its routing policy and enter the selected
+  checkout. A standalone checkout needs no parent.
+- For a requested reference update, verify its Git root and upstream before
+  using `git -C "<reference-root>" pull --ff-only`. Leave snapshots unchanged.
 
 ## Core Commands
 
@@ -124,6 +119,18 @@ and catalog maintenance; historical notes need not be loaded for routine work.
 - Select required checks from the [validation matrix](../AGENTS.md#validation-matrix).
 - Use the VS Code Testing view to run/discover tests and trigger coverage once dependencies are installed for the selected interpreter.
 
+For guidance changes run
+`python -m pytest tests/test_docs_commands.py tests/test_docs_contracts.py -q`.
+For issue prompts also run `python -m pytest tests/test_prompt_guardrails.py -q`.
+Review manual examples without deploying, publishing or changing live data.
+
+For tools, choose the tests that exercise the changed operation. For example,
+use `tests/test_session_preflight.py` for branch or release checks,
+`tests/test_public_zip.py` for public archives, `tests/test_write_release_notes.py`
+for release notes, `tests/test_build_py.py` for builds,
+`tests/test_sim_harness.py` for the simulator harness and
+`tests/test_memory_catalog_sync.py` for the catalog. Include affected callers.
+
 ## Lua Coverage In VS Code
 
 - Install the recommended workspace extension: `Coverage Gutters`.
@@ -159,10 +166,16 @@ This repository uses `main` as the only long-lived integration branch and aligns
 
 ### Branch Roles And Naming
 
-Follow the [branching conventions](../AGENTS.md#branching-conventions),
-[session branch gate](../AGENTS.md#session-branch-gate), and
-[PR merge strategy](../AGENTS.md#pr-merge-strategy). Delete merged short-lived
-branches after PR merge.
+Follow the [session branch gate](../AGENTS.md#session-branch-gate).
+For a new issue branch, start from the verified base (normally `main`) and
+use `{prefix}/{issue-number}-{short-slug}`. Use `feature` for enhancements,
+`fix` for bugs, `docs` for documentation and `chore` for maintenance.
+Use `release/v{VERSION}` for repository releases and
+`release/{ProjectName}-v{VERSION}` for script releases.
+
+Target `main`. Squash normal issue PRs. Use a merge commit for release
+preparation or when commit history must be preserved. Clean up merged branches
+only after verifying ownership and, for releases, publication.
 
 ### Version Bump Timing
 
