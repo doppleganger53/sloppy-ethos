@@ -1320,6 +1320,26 @@ mod tests {
     }
 
     #[test]
+    fn unused_health_findings_select_the_object_name() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+        for (fixture, object) in [
+            ("curve.bin", "curves[0]"),
+            ("variable.bin", "variables[0]"),
+            ("widget-timer-source.bin", "timers[0]"),
+            ("logic-switch.bin", "logic_switches[0]"),
+        ] {
+            let mut app = Desktop::new(&[fixtures.join(fixture)], false);
+            let report = app.session.health().unwrap();
+            assert!(report.unused.iter().any(|path| path == object));
+            app.show_finding(object);
+            assert_eq!(
+                app.rows[app.selected.unwrap()].cells[0],
+                format!("{object}.name")
+            );
+        }
+    }
+
+    #[test]
     fn health_jump_selects_a_current_row_despite_filters_and_keeps_staged_ids() {
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
         let mut app = Desktop::new(&[fixtures.join("layout-references.bin")], false);

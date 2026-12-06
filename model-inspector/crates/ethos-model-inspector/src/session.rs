@@ -1185,15 +1185,10 @@ impl Session {
                 return Some(Target::Sensor(slot));
             }
         }
-        // Informational findings can name an object without its own summary row.
-        let field = self.field(path).or_else(|| {
-            let prefix = format!("{path}.");
-            self.current
-                .as_ref()?
-                .fields
-                .iter()
-                .find(|f| f.path.starts_with(&prefix))
-        })?;
+        // Unused findings identify an object. Its first row can be an opaque byte gap.
+        let field = self
+            .field(path)
+            .or_else(|| self.field(&format!("{path}.name")))?;
         Some(Target::Field(field.path.clone()))
     }
 
