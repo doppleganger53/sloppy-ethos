@@ -2,8 +2,8 @@ use crate::sensor_table::SensorOrder;
 use ethos_model::fleet::FleetModelSummary;
 use ethos_model::timeline::{is_derived_header_difference, is_runtime_difference, BackupModel};
 use ethos_model::{
-    compare, Change, Dependencies, DiffKind, Difference, Edit, Field, Model, SensorCopy,
-    SensorDraft, Value,
+    compare, Change, Dependencies, DiffKind, Difference, Edit, Field, HealthReport, Model,
+    SensorCopy, SensorDraft, Value,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -1175,6 +1175,32 @@ impl Session {
         Ok(())
     }
 
+    pub fn health(&self) -> Result<HealthReport, String> {
+        let (model, _, _) = self.review_pending()?;
+        let mut report = model.health();
+        if !self.drafts.is_empty() {
+            report.coverage.insert(
+                0,
+                format!("Incomplete sensor drafts excluded: {}", self.drafts.len()),
+            );
+        }
+        Ok(report)
+    }
+
+    pub fn finding_target(&self, path: &str) -> Option<Target> {
+        if self.can_edit() {
+            if let Some((slot, _)) = sensor_id_path(path) {
+                self.ids(slot)?;
+                return Some(Target::Sensor(slot));
+            }
+        }
+        // Unused findings identify an object. Its first row can be an opaque byte gap.
+        let field = self
+            .field(path)
+            .or_else(|| self.field(&format!("{path}.name")))?;
+        Some(Target::Field(field.path.clone()))
+    }
+
     pub fn dependencies(&self, target: &Target) -> Result<(String, Dependencies), String> {
         let (model, _, _) = self.review_pending()?;
         let mut graph = model.dependencies();
@@ -1184,6 +1210,9 @@ impl Session {
             Target::Draft(id) => {
                 let path = format!("New sensor draft {}", id + 1);
                 graph.names.insert(path.clone(), String::new());
+                graph
+                    .notes
+                    .insert(0, "This incomplete draft has no model slot.".into());
                 path
             }
         };
@@ -1292,6 +1321,12 @@ mod tests {
             &Target::Field("telemetry.sensors[0].application_id".into())
         );
         assert_eq!(
+            session
+                .finding_target("telemetry.sensors[0].application_id")
+                .as_ref(),
+            Some(target)
+        );
+        assert_eq!(
             session.dependencies(target).unwrap().0,
             "telemetry.sensors[0]"
         );
@@ -1310,6 +1345,7 @@ mod tests {
         assert!(!session.has_edits());
         assert!(!session.unsaved);
         assert_eq!(session.create_draft(draft("")).unwrap(), Target::Draft(0));
+        assert!(session.health().unwrap().coverage[0].contains("drafts excluded"));
         assert!(session.update_draft(0, draft("GG")).is_err());
         assert_eq!(session.draft(0).unwrap().values[5], "");
         assert_eq!(
@@ -1457,7 +1493,7 @@ mod tests {
         assert_eq!(preview.selected.len(), 2);
         assert_eq!(preview.drafts, ["New sensor draft 1"]);
         assert_eq!(preview.direct, ["Ref timer (timers[0])"]);
-        assert_eq!(preview.indirect, ["screens[0].widgets[1]"]);
+        assert_eq!(preview.indirect, ["Value (screens[0].widgets[1])"]);
         assert!(preview.blockers.is_empty());
         assert!(session.delete_sensors(&selection, false, false).is_err());
         assert_eq!(session.rows(&View::ManageSensors, "").len(), 4);
@@ -1487,6 +1523,18 @@ mod tests {
             session.create_draft(draft).unwrap();
         }
         session.stage(2, "06", "6803").unwrap();
+        let report = session.health().unwrap();
+        let fields = report
+            .defects
+            .iter()
+            .flat_map(|defect| defect.fields())
+            .collect::<Vec<_>>();
+        for slot in [2, 3] {
+            let key = format!("telemetry.sensors[{slot}].application_id");
+            assert!(fields.contains(&key));
+            assert_eq!(session.finding_target(&key), Some(Target::Sensor(slot)));
+        }
+        assert!(session.has_edits());
         assert!(session.export_warnings().unwrap()[0].contains("duplicate S.Port key"));
         let dir =
             std::env::temp_dir().join(format!("ethos-session-conflict-{}", std::process::id()));
@@ -1561,6 +1609,8 @@ mod tests {
             .stage(slot, &format!("{replacement:02X}"), "")
             .unwrap();
         assert_eq!(session.ids(slot), Some((replacement, old_application)));
+        let path = format!("telemetry.sensors[{slot}].application_id");
+        assert_eq!(session.finding_target(&path), Some(Target::Sensor(slot)));
         let edit = session.pending[&slot];
         assert_eq!(edit.application_id, None);
         assert_eq!(session.preview().unwrap().len(), 1);

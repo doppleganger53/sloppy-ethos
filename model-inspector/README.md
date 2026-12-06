@@ -17,7 +17,17 @@ Settings and differences follow the [FrSky Model Setup menu order](https://ethos
 
 The ID shown by the backup is a comparison value. Choose repair values from your actual sensor configuration.
 
-Use Tab to reach a result and the up and down arrows to move between rows. For an object with decoded dependencies, choose **Dependencies** or press Shift+F10 on its row. **Referenced by** shows what relies on the object. Select a link to follow it, **Back** to retrace it, or **Close** to return to the result.
+## Trace references and check model health
+
+Use Tab to reach a result and the up and down arrows to move between rows. Choose **Dependencies** or press Shift+F10 on a row. **References** shows what that object uses. **Referenced by** shows what uses it. Follow a name and zero-based slot to see the next object. The referring field appears under each link. Switch direction at any step, use **Back** to retrace it or **Close** to return to the row. Following a link to an earlier step returns there.
+
+Choose **Health check** to check the current model, including staged edits. Incomplete sensor drafts are excluded. Use **Show** beside a finding to select its sensor or referring field. The check leaves the model unchanged. Run it again after staging a repair.
+
+- A duplicate S.Port key means two or more sensor slots share the same module, band, routing, sub-ID, Physical ID and Application ID. The report lists every slot in the group.
+- A missing reference identifies a field and a target outside a verified collection. RF enablement and other configuration preferences do not count as defects.
+- **Coverage limits** identifies settings the inspector cannot fully trace. An object with no known incoming references may still be used on the radio or by external code. Treat unused-slot suggestions as informational.
+
+See the [reference coverage matrix](docs/DEPENDENCIES.md) for supported relationships and limits.
 
 ## Browse dated model backups
 
@@ -83,6 +93,8 @@ The ZIP also includes **ethos-model.exe**. These examples inspect, compare a bac
 
 ```powershell
 .\ethos-model.exe inspect current.bin
+.\ethos-model.exe health current.bin
+.\ethos-model.exe health C:\Backups --json
 .\ethos-model.exe diff backup.bin current.bin --json
 .\ethos-model.exe timeline C:\Backups --model "My Glider" --json
 .\ethos-model.exe fleet-find C:\Models --physical-id 03 --application-id 6803 --json
@@ -93,6 +105,19 @@ The ZIP also includes **ethos-model.exe**. These examples inspect, compare a bac
 For `fleet-find`, supply `--physical-id`, `--application-id`, or both (and optional `--module`, `--band`, `--routing`, `--sub-id`) to list matched models and slots, unaffected models, and unreadable or unsupported files separately without modifying any input files.
 
 For a timeline, `--model` also accepts a filename or a path to a specific backup file. Use a selector like `ETHOS_202605061430_A1B2.zip::radio/models/Glider/MyGlider.bin` to start from a particular ZIP member. JSON reports the archive as `path` and the file inside it as `archive_member`. Omit `--json` for a readable report. Use `--include-runtime` to include the runtime counter. When the report lists ambiguous candidates, pass the displayed `--select` value, for example `--select 1=0`. These zero-based indices identify a snapshot and one of its model files. Repeat the option to confirm additional dates.
+
+### Health reports
+
+Pass a single `.bin` or a [dated backup root](#browse-dated-model-backups). Folder checks use the same loose-file and ZIP discovery rules as backup history. Each model is checked independently, including different versions of the same model.
+
+With `--json`, a file report contains `defects`, `coverage` and `unused`. Each defect has a `kind`. A `duplicate_sport_key` includes `slots` and all six numeric key fields. A `missing_reference` includes `owner`, `field` and `target` paths. A folder report contains `models` (each with `date`, `model` and `report`) and scan `warnings`. A fatal read error goes to standard error.
+
+| Exit code | Meaning for `health` |
+| --- | --- |
+| `0` | No defects found in decoded settings. Check `coverage` for limits. |
+| `1` | Read or format error, no readable models, or an incomplete folder scan. Inspect available results and warnings. This takes precedence over `3`. |
+| `2` | Invalid command arguments. |
+| `3` | At least one confirmed defect. |
 
 ## Build and verify from source
 

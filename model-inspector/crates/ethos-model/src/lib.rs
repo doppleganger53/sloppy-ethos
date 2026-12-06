@@ -5,6 +5,7 @@ mod dependencies;
 mod discovery;
 mod edit;
 pub mod fleet;
+mod health;
 mod legacy;
 mod logic;
 mod prefix;
@@ -18,8 +19,9 @@ mod trims;
 mod variables;
 
 pub use compare::{compare, DiffKind, Difference};
-pub use dependencies::{DeletePreview, Dependencies};
+pub use dependencies::{DeletePreview, Dependencies, DependencyLink, ReferenceStatus};
 pub use edit::{Change, Edit};
+pub use health::{HealthDefect, HealthReport};
 pub use sensor_edit::{SensorCopy, SensorDraft, SENSOR_FIELDS};
 use serde::Serialize;
 use std::{fmt, fs, io::Read, ops::Range, path::Path};

@@ -180,6 +180,118 @@ fn update_model(mut bytes: Vec<u8>, name: Option<&str>, runtime: Option<u32>) ->
     bytes
 }
 
+fn broken_health_fixture() -> Vec<u8> {
+    let original = Model::open(&fixture("layout-references")).unwrap();
+    let duplicate = original
+        .paste_sensor(&original.copy_sensor(0).unwrap())
+        .unwrap();
+    let mut bytes = duplicate.to_bytes();
+    let source = &duplicate.field("timers[0].start_condition").unwrap().range;
+    bytes[source.start + 2..source.end].copy_from_slice(&99u16.to_le_bytes());
+    let crc = crc16(&bytes[16..]);
+    bytes[14..16].copy_from_slice(&crc.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn health_reports_known_defects_without_writing_and_distinguishes_input_errors() {
+    let clean = json_output(cli(&[
+        "health".as_ref(),
+        fixture("default").as_ref(),
+        "--json".as_ref(),
+    ]));
+    assert_eq!(clean["defects"], serde_json::json!([]));
+    assert!(clean["coverage"].is_array() && clean["unused"].is_array());
+
+    let tmp = tempfile::tempdir().unwrap();
+    let bytes = broken_health_fixture();
+    let path = write_backup(tmp.path(), "broken.bin", &bytes);
+    let output = cli(&["health".as_ref(), path.as_ref(), "--json".as_ref()]);
+    assert_eq!(output.status.code(), Some(3));
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let defects = report["defects"].as_array().unwrap();
+    assert!(defects
+        .iter()
+        .any(|d| d["kind"] == "duplicate_sport_key" && d["slots"] == serde_json::json!([0, 2])));
+    assert!(defects.iter().any(|d| d["kind"] == "missing_reference"
+        && d["field"] == "timers[0].start_condition"
+        && d["target"] == "telemetry.sensors[99]"));
+    let output = cli(&["health".as_ref(), path.as_ref()]);
+    assert_eq!(output.status.code(), Some(3));
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        text.contains("S.Port") && text.contains("telemetry.sensors[99]"),
+        "{text}"
+    );
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+
+    let invalid = write_backup(tmp.path(), "invalid.bin", &[]);
+    let output = cli(&["health".as_ref(), invalid.as_ref(), "--json".as_ref()]);
+    assert_eq!(output.status.code(), Some(1));
+    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert!(error["error"].as_str().unwrap().contains("invalid.bin"));
+    assert_eq!(cli(&["health".as_ref()]).status.code(), Some(2));
+}
+
+#[test]
+fn folder_health_checks_each_backup_and_preserves_partial_results() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let args = ["health".as_ref(), root.as_os_str(), "--json".as_ref()];
+    assert_eq!(cli(&args).status.code(), Some(1));
+
+    // A readable model with a partially decoded region only has coverage notes.
+    let original = Model::open(&fixture("throttle-before")).unwrap();
+    let mut bytes = original.to_bytes();
+    bytes[original.sensors()[0].range.start] = 0xee;
+    let crc = crc16(&bytes[16..]);
+    bytes[14..16].copy_from_slice(&crc.to_le_bytes());
+    write_backup(root, "2026-06-01/radio/models/nested/partial.bin", &bytes);
+    let report = json_output(cli(&args));
+    assert_eq!(report["warnings"], serde_json::json!([]));
+    assert!(!report["models"][0]["report"]["coverage"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+
+    let broken = broken_health_fixture();
+    write_backup(root, "2026-06-01/scripts/unrelated.bin", &broken);
+    let archive = write_backup_zip(
+        root,
+        "ETHOS_20260610-2004.zip",
+        &[
+            ("models/broken.bin", &broken),
+            ("models/partial.bin", &bytes),
+            ("scripts/unrelated.bin", &broken),
+        ],
+    );
+    let saved = fs::read(&archive).unwrap();
+    let output = cli(&args);
+    assert_eq!(output.status.code(), Some(3));
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let models = report["models"].as_array().unwrap();
+    assert_eq!(models.len(), 3);
+    assert_eq!(models[1]["date"], "2026-06-10 20:04:00");
+    assert_eq!(models[1]["model"]["archive_member"], "models/broken.bin");
+    assert!(!models[1]["report"]["defects"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert_eq!(report["warnings"], serde_json::json!([]));
+
+    bytes[7] = 29;
+    write_backup(root, "2026-06-11/radio/models/old.bin", &bytes);
+    let output = cli(&args);
+    assert_eq!(output.status.code(), Some(1));
+    let incomplete: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(incomplete["models"], report["models"]);
+    assert!(incomplete["warnings"][0]
+        .as_str()
+        .unwrap()
+        .contains("old.bin"));
+    assert_eq!(fs::read(&archive).unwrap(), saved);
+}
+
 #[test]
 fn timeline_reports_nested_backups_renames_runtime_and_telemetry() {
     let tmp = tempfile::tempdir().unwrap();

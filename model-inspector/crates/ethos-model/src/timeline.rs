@@ -94,7 +94,11 @@ impl BackupModel {
     }
 }
 
-fn zip_models(path: &Path, warnings: &mut Vec<String>) -> Result<Option<Vec<BackupModel>>> {
+fn zip_models(
+    path: &Path,
+    warnings: &mut Vec<String>,
+    include_model_warnings: bool,
+) -> Result<Option<Vec<BackupModel>>> {
     let scan = scan_zip_models(path)?;
     let mut models = scan.has_model_entries.then(Vec::new);
     for outcome in scan.entries {
@@ -113,7 +117,9 @@ fn zip_models(path: &Path, warnings: &mut Vec<String>) -> Result<Option<Vec<Back
                         if let Some(list) = models.as_mut() {
                             list.push(model);
                         }
-                        warnings.extend(model_warnings);
+                        if include_model_warnings {
+                            warnings.extend(model_warnings);
+                        }
                     }
                     Err(error) => warnings.push(error.to_string()),
                 }
@@ -191,6 +197,16 @@ pub fn is_derived_header_difference(difference: &Difference) -> bool {
 
 impl BackupHistory {
     pub fn scan(root: &Path) -> Result<Self> {
+        Self::scan_impl(root, true)
+    }
+
+    /// Limit warnings to discovery and read failures. Health reports already
+    /// include coverage warnings for each successfully opened model.
+    pub fn scan_for_health(root: &Path) -> Result<Self> {
+        Self::scan_impl(root, false)
+    }
+
+    fn scan_impl(root: &Path, include_model_warnings: bool) -> Result<Self> {
         let root = std::path::absolute(root)?;
         let mut snapshots = BTreeMap::new();
         let mut warnings = Vec::new();
@@ -243,7 +259,7 @@ impl BackupHistory {
                     else {
                         continue;
                     };
-                    match zip_models(&path, &mut warnings) {
+                    match zip_models(&path, &mut warnings, include_model_warnings) {
                         Ok(Some(models)) => {
                             snapshots.insert((date, path), models);
                         }
@@ -260,7 +276,9 @@ impl BackupHistory {
                     {
                         Ok((model, model_warnings)) => {
                             models.push(model);
-                            warnings.extend(model_warnings);
+                            if include_model_warnings {
+                                warnings.extend(model_warnings);
+                            }
                         }
                         Err(error) => warnings.push(error.to_string()),
                     }
