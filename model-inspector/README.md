@@ -93,6 +93,8 @@ The ZIP also includes **ethos-model.exe**. These examples inspect, compare a bac
 
 ```powershell
 .\ethos-model.exe inspect current.bin
+.\ethos-model.exe graph current.bin
+.\ethos-model.exe graph current.bin --target 'timers[0]' --json
 .\ethos-model.exe health current.bin
 .\ethos-model.exe health C:\Backups --json
 .\ethos-model.exe diff backup.bin current.bin --json
@@ -105,6 +107,23 @@ The ZIP also includes **ethos-model.exe**. These examples inspect, compare a bac
 For `fleet-find`, supply `--physical-id`, `--application-id`, or both (and optional `--module`, `--band`, `--routing`, `--sub-id`) to list matched models and slots, unaffected models, and unreadable or unsupported files separately without modifying any input files.
 
 For a timeline, `--model` also accepts a filename or a path to a specific backup file. Use a selector like `ETHOS_202605061430_A1B2.zip::radio/models/Glider/MyGlider.bin` to start from a particular ZIP member. JSON reports the archive as `path` and the file inside it as `archive_member`. Omit `--json` for a readable report. Use `--include-runtime` to include the runtime counter. When the report lists ambiguous candidates, pass the displayed `--select` value, for example `--select 1=0`. These zero-based indices identify a snapshot and one of its model files. Repeat the option to confirm additional dates.
+
+### Dependency graph export
+
+`graph` reads one model and writes the same decoded relationships used by the
+desktop **Dependencies** view to standard output. The full export includes
+decoded objects with no known links. Pass `--target` the exact object path shown
+in the graph, including the zero-based slot when present. The export follows
+chains of references into the target and chains out of it, even across cycles.
+Each edge points from the referring object to the referenced object and shows
+the field that stores the reference.
+
+With `--json`, `target` is the selected path or `null` for a full export.
+`nodes` have a `path` and readable `label`. Each entry in `edges` has a
+`from` path, a `to` path, a `field` and a `status` of `resolved`, `missing`
+or `unresolved`. See `coverage` in either output for model-wide limits and
+the [reference coverage matrix](docs/DEPENDENCIES.md) for supported relationships.
+An unknown target or unreadable model produces an error on standard error.
 
 ### Health reports
 

@@ -6,7 +6,7 @@ use std::{
     process::{Command, Output},
 };
 
-use ethos_model::{crc16, Model};
+use ethos_model::{crc16, Model, ReferenceStatus};
 use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
 
 fn fixture(name: &str) -> PathBuf {
@@ -173,11 +173,15 @@ fn update_model(mut bytes: Vec<u8>, name: Option<&str>, runtime: Option<u32>) ->
         let start = bytes.len() - 4;
         bytes[start..].copy_from_slice(&runtime.to_le_bytes());
     }
+    refresh_model_envelope(&mut bytes);
+    bytes
+}
+
+fn refresh_model_envelope(bytes: &mut [u8]) {
     let size = u32::try_from(bytes.len() - 16).unwrap();
     bytes[8..12].copy_from_slice(&size.to_le_bytes());
     let crc = crc16(&bytes[16..]);
     bytes[14..16].copy_from_slice(&crc.to_le_bytes());
-    bytes
 }
 
 fn broken_health_fixture() -> Vec<u8> {
@@ -188,9 +192,164 @@ fn broken_health_fixture() -> Vec<u8> {
     let mut bytes = duplicate.to_bytes();
     let source = &duplicate.field("timers[0].start_condition").unwrap().range;
     bytes[source.start + 2..source.end].copy_from_slice(&99u16.to_le_bytes());
-    let crc = crc16(&bytes[16..]);
-    bytes[14..16].copy_from_slice(&crc.to_le_bytes());
+    refresh_model_envelope(&mut bytes);
     bytes
+}
+
+fn graph_json(file: &Path, target: Option<&str>) -> Value {
+    let mut args = vec!["graph".as_ref(), file.as_os_str(), "--json".as_ref()];
+    if let Some(target) = target {
+        args.extend(["--target", target].map(std::ffi::OsStr::new));
+    }
+    json_output(cli(&args))
+}
+
+#[test]
+fn full_graph_uses_desktop_relationships_and_keeps_isolated_objects() {
+    let file = fixture("curve-library");
+    let graph = Model::open(&file).unwrap().dependencies();
+    let report = graph_json(&file, None);
+    assert!(report["target"].is_null());
+    let edges = report["edges"].as_array().unwrap();
+    assert_eq!(edges.len(), graph.links.len());
+    for (edge, link) in edges.iter().zip(&graph.links) {
+        assert_eq!(edge["from"], link.owner);
+        assert_eq!(edge["to"], link.target);
+        assert_eq!(edge["field"], link.field);
+        assert_eq!(
+            edge["status"],
+            match link.status {
+                ReferenceStatus::Resolved => "resolved",
+                ReferenceStatus::Missing => "missing",
+                ReferenceStatus::Unknown => "unresolved",
+            }
+        );
+    }
+    let nodes = report["nodes"].as_array().unwrap();
+    for path in graph.names.keys() {
+        assert!(nodes
+            .iter()
+            .any(|node| node["path"] == *path && node["label"] == graph.label(path)));
+    }
+    let report = graph_json(&fixture("curve"), Some("curves[0]"));
+    assert_eq!(
+        report["nodes"],
+        serde_json::json!([{"path": "curves[0]", "label": "Bench rate (curves[0])"}])
+    );
+    assert_eq!(report["edges"], serde_json::json!([]));
+    assert!(!report["coverage"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn targeted_graph_follows_multi_hop_references_in_both_directions() {
+    let file = fixture("layout-references");
+    let sensor = "telemetry.sensors[1]";
+    let timer = "timers[0]";
+    let widget = "screens[0].widgets[1]";
+    let expected = serde_json::json!([
+        {"from": timer, "to": sensor, "field": "timers[0].start_condition", "status": "resolved"},
+        {"from": widget, "to": timer, "field": "screens[0].widgets[1].source", "status": "resolved"}
+    ]);
+    for target in [sensor, timer, widget] {
+        let report = graph_json(&file, Some(target));
+        assert_eq!(report["target"], target);
+        assert_eq!(report["edges"], expected);
+        assert_eq!(report["nodes"].as_array().unwrap().len(), 3);
+        assert!(report["coverage"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|note| note.as_str().unwrap().contains("opaque settings")));
+    }
+    let out = cli(&[
+        "graph".as_ref(),
+        file.as_ref(),
+        "--target".as_ref(),
+        sensor.as_ref(),
+    ]);
+    assert!(out.status.success());
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("Value (screens[0].widgets[1]) -> Ref timer (timers[0])"));
+    assert!(text.contains("Ref timer (timers[0]) -> Repeated (telemetry.sensors[1])"));
+    assert!(text.contains("Coverage"));
+}
+
+#[test]
+fn targeted_graph_preserves_cycle_edges_without_following_side_branches() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("timer-cycle.bin");
+    let model = Model::open(&fixture("layout-references")).unwrap();
+    let mut bytes = model.to_bytes();
+    let mut patches = [
+        ("timers[0].reset_condition", [21, 0, 1, 0]),
+        ("timers[1].reset_condition", [21, 0, 0, 0]),
+        ("timers[1].start_condition", [22, 0, 0, 0]),
+    ]
+    .map(|(path, value)| (model.field(path).unwrap().range.clone(), value));
+    patches.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
+    for (range, value) in patches {
+        bytes.splice(range, value);
+    }
+    refresh_model_envelope(&mut bytes);
+    fs::write(&file, bytes).unwrap();
+
+    for target in ["telemetry.sensors[1]", "screens[0].widgets[1]"] {
+        let report = graph_json(&file, Some(target));
+        let edges = report["edges"].as_array().unwrap();
+        for (from, to) in [("timers[0]", "timers[1]"), ("timers[1]", "timers[0]")] {
+            assert_eq!(
+                edges
+                    .iter()
+                    .filter(|edge| edge["from"] == from && edge["to"] == to)
+                    .count(),
+                1
+            );
+        }
+        let has_side_branch = report["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|node| node["path"] == "telemetry.sensors[0]");
+        assert_eq!(has_side_branch, target == "screens[0].widgets[1]");
+    }
+}
+
+#[test]
+fn graph_distinguishes_missing_unresolved_and_invalid_targets() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("missing-sensor.bin");
+    let original = broken_health_fixture();
+    fs::write(&file, &original).unwrap();
+    for (file, target, status) in [
+        (&file, "telemetry.sensors[99]", "missing"),
+        (
+            &fixture("category-multi-channel"),
+            "trims[65535]",
+            "unresolved",
+        ),
+    ] {
+        let report = graph_json(file, Some(target));
+        assert_eq!(report["edges"][0]["to"], target);
+        assert_eq!(report["edges"][0]["status"], status);
+        assert!(report["nodes"].as_array().unwrap().iter().any(|node| {
+            node["path"] == target && node["label"] == format!("{target} ({status})")
+        }));
+    }
+    let out = cli(&[
+        "graph".as_ref(),
+        file.as_ref(),
+        "--target".as_ref(),
+        "timers[999]".as_ref(),
+        "--json".as_ref(),
+    ]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(
+        error["error"],
+        "timers[999]: unknown dependency object path"
+    );
+    assert_eq!(fs::read(&file).unwrap(), original);
 }
 
 #[test]
