@@ -2,8 +2,8 @@ use crate::sensor_table::SensorOrder;
 use ethos_model::fleet::FleetModelSummary;
 use ethos_model::timeline::{is_derived_header_difference, is_runtime_difference, BackupModel};
 use ethos_model::{
-    compare, Change, Dependencies, DiffKind, Difference, Edit, Field, HealthReport, Model,
-    SensorCopy, SensorDraft, Value,
+    compare, open_zip_model, Change, Dependencies, DiffKind, Difference, Edit, Field, HealthReport,
+    Model, SensorCopy, SensorDraft, Value,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -75,9 +75,17 @@ pub struct OpenModel {
 }
 
 impl OpenModel {
-    fn load(path: &Path) -> Result<Self, String> {
-        let model = Model::open(path).map_err(|e| e.to_string())?;
-        Ok(Self::new(path.into(), None, model))
+    fn load(path: &Path, archive_member: Option<&str>) -> Result<Self, String> {
+        let model = match archive_member {
+            Some(member) => open_zip_model(path, member),
+            None => Model::open(path),
+        }
+        .map_err(|e| e.to_string())?;
+        Ok(Self::new(
+            path.into(),
+            archive_member.map(str::to_owned),
+            model,
+        ))
     }
 
     fn load_history(source: &BackupModel) -> Result<Self, String> {
@@ -252,9 +260,15 @@ impl Session {
         .collect()
     }
     pub fn open(&mut self, current: &Path, backup: Option<&Path>) -> Result<(), String> {
-        let current = OpenModel::load(current)?;
-        let backup = backup.map(OpenModel::load).transpose()?;
+        let current = OpenModel::load(current, None)?;
+        let backup = backup.map(|path| OpenModel::load(path, None)).transpose()?;
         self.set_models(current, backup);
+        Ok(())
+    }
+
+    pub fn open_archive_model(&mut self, path: &Path, member: &str) -> Result<(), String> {
+        let current = OpenModel::load(path, Some(member))?;
+        self.set_models(current, None);
         Ok(())
     }
 
@@ -302,9 +316,13 @@ impl Session {
         })
     }
 
-    pub fn compare_backup(&mut self, path: &Path) -> Result<(), String> {
+    pub fn compare_backup(
+        &mut self,
+        path: &Path,
+        archive_member: Option<&str>,
+    ) -> Result<(), String> {
         let current = self.current.as_ref().ok_or("Open a current model first.")?;
-        let backup = OpenModel::load(path)?;
+        let backup = OpenModel::load(path, archive_member)?;
         self.differences = ordered_diff(
             &backup.model,
             self.original.as_ref().unwrap_or(&current.model),
@@ -1201,9 +1219,24 @@ impl Session {
         Some(Target::Field(field.path.clone()))
     }
 
-    pub fn dependencies(&self, target: &Target) -> Result<(String, Dependencies), String> {
+    pub fn dependency_graph(&self) -> Result<Dependencies, String> {
+        self.prepare_dependencies().map(|(_, graph)| graph)
+    }
+
+    fn prepare_dependencies(&self) -> Result<(Model, Dependencies), String> {
         let (model, _, _) = self.review_pending()?;
         let mut graph = model.dependencies();
+        if !self.drafts.is_empty() {
+            graph.notes.insert(
+                0,
+                format!("Incomplete sensor drafts excluded: {}", self.drafts.len()),
+            );
+        }
+        Ok((model, graph))
+    }
+
+    pub fn dependencies(&self, target: &Target) -> Result<(String, Dependencies), String> {
+        let (model, mut graph) = self.prepare_dependencies()?;
         let root = match target {
             Target::Sensor(slot) => format!("telemetry.sensors[{slot}]"),
             Target::Field(path) => model.dependency_object(path),

@@ -309,6 +309,70 @@ def dependency_workflow(gui, package):
     print("Default GUI followed Repeated sensor 1 to timer 0 and its screen widget, then returned.", flush=True)
 
 
+def archive_graph_workflow(gui, package, before, after, scratch):
+    layout = package / "fixtures/layout-references.bin"
+    path = scratch / "selected-backup.zip"
+    earlier_member = "radio/models/earlier.bin"
+    layout_member = "radio/models/nested/layout.bin"
+    with ZipFile(path, "w", compression=ZIP_DEFLATED) as archive:
+        archive.writestr(earlier_member, before.read_bytes())
+        archive.writestr(layout_member, layout.read_bytes())
+    original = path.read_bytes()
+
+    gui.shortcut_dialog("^o", OPEN, after)
+    gui.shortcut_dialog("^b", COMPARE, path)
+    gui.shown("Choose earlier backup from ZIP")
+    gui.press(gui.containing(earlier_member))
+    gui.press("Compare backup")
+    gui.shown(f"{path.name} · {earlier_member}")
+    gui.shown(THROTTLE)
+    assert gui.find("Manage sensors").CurrentIsEnabled
+
+    gui.shortcut_dialog("^o", OPEN, path)
+    gui.shown("Choose current model from ZIP")
+    gui.press("Cancel")
+    gui.shown(THROTTLE)
+    gui.shortcut_dialog("^o", OPEN, path)
+    gui.press(gui.containing(layout_member))
+    gui.press("Open model")
+    gui.shown(f"{path.name} · {layout_member}")
+    assert not gui.find("Manage sensors").CurrentIsEnabled
+    gui.shortcut_dialog("^b", COMPARE, layout)
+    gui.shown("No decoded differences.")
+
+    def export(action, format_item, destination):
+        gui.press(action)
+        gui.press(format_item)
+        select_file_dialog(gui.win32, "Save dependency graph", destination)
+        result = gui.win32.window(title="Dependency graph export", class_name="#32770")
+        result.wait("visible", timeout=15)
+        assert destination.name in " ".join(c.window_text() for c in result.descendants())
+        gui.keys("{ENTER}")
+        result.wait_not("visible", timeout=15)
+
+    cli = package / "ethos-model.exe"
+    output = scratch / "current graph.json"
+    export("Export graph…", "JSON (.json)…", output)
+    assert json.loads(output.read_text(encoding="utf-8")) == json.loads(
+        subprocess.check_output([cli, "graph", layout, "--json"])
+    )
+
+    gui.press("Model settings")
+    gui.set_text("Filter", "start_condition")
+    gui.press(gui.containing("Field: timers[0].start_condition,"))
+    gui.press("Dependencies")
+    gui.press("Repeated (telemetry.sensors[1])")
+    output = scratch / "selected graph.txt"
+    export("Export this object's graph…", "Text (.txt)…", output)
+    expected = subprocess.check_output(
+        [cli, "graph", layout, "--target", "telemetry.sensors[1]"], encoding="utf-8"
+    )
+    assert output.read_text(encoding="utf-8") == expected
+    gui.press("Close")
+    assert path.read_bytes() == original
+    print("Direct ZIP current/backup selection and desktop full/filtered graph exports passed.", flush=True)
+
+
 def health_workflow(gui, package, scratch, evidence):
     gui.press("Health check")
     gui.shown("Defects: 0")
@@ -597,6 +661,7 @@ def main():
         with launch(exe, scratch, env) as gui:
             repair_workflow(gui, package, before, after, scratch, runtime, evidence)
             dependency_workflow(gui, package)
+            archive_graph_workflow(gui, package, before, after, scratch)
             health_workflow(gui, package, scratch, evidence)
             moved_sensor_workflow(gui, package, after, scratch)
             ambiguous_workflow(gui, package, scratch)

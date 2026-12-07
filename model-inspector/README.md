@@ -13,6 +13,11 @@ To try it with synthetic data, open `examples/throttle-after.bin` as the current
 3. Select a changed ID with a unique sensor match to see its slot in the current model. Enter the intended hexadecimal ID and choose **Stage change**, or open the matched sensor in **Manage sensors**.
 4. Choose **Preview edits**, read the **Current** and **Proposed** values, then choose **Save copy…** and enter a new filename. The inspector verifies the saved copy. Choose **Validate in ETHOS…** for an optional firmware read-back.
 
+To open a model from a ZIP, choose the archive in either file picker, then
+select the member to open. You can compare a ZIP member with a loose model or
+with another ZIP member. The member path appears beside the archive name.
+Archives are read directly. An archived current model opens in read-only mode.
+
 Settings and differences follow the [FrSky Model Setup menu order](https://ethos-doc.frsky-rc.com/model-setup/overview/). File metadata and opaque regions appear after the radio's settings. All non-telemetry-ID rows display `Read only` (or `Opaque` / `Unresolved enum`) in **Model settings** for side-by-side inspection, byte views, and dependency analysis.
 
 The ID shown by the backup is a comparison value. Choose repair values from your actual sensor configuration.
@@ -20,6 +25,12 @@ The ID shown by the backup is a comparison value. Choose repair values from your
 ## Trace references and check model health
 
 Use Tab to reach a result and the up and down arrows to move between rows. Choose **Dependencies** or press Shift+F10 on a row. **References** shows what that object uses. **Referenced by** shows what uses it. Follow a name and zero-based slot to see the next object. The referring field appears under each link. Switch direction at any step, use **Back** to retrace it or **Close** to return to the row. Following a link to an earlier step returns there.
+
+Choose **Export graph…** to save the full current model dependency graph.
+In **Dependencies**, choose **Export this object's graph…** to follow chains
+into and out of the object currently shown. Exports reflect staged edits.
+Choose text or JSON and save to a new file. Both formats include referring
+fields, reference direction and coverage notes.
 
 Choose **Health check** to check the current model, including staged edits. Incomplete sensor drafts are excluded. Use **Show** beside a finding to select its sensor or referring field. The check leaves the model unchanged. Run it again after staging a repair.
 

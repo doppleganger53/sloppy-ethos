@@ -5,6 +5,7 @@ use crate::sensor_management::{labeled_input, SensorManagement, Update};
 use crate::sensor_table::SensorQuery;
 use crate::session::{section_label, Row, Session, Target, View};
 use eframe::egui::{self, Key, Modifiers, Ui};
+use ethos_model::zip_model_members;
 use std::path::{Path, PathBuf};
 
 const PAGE_SIZE: usize = 32;
@@ -44,11 +45,20 @@ enum IdAction {
     Cancel,
 }
 
+struct ArchivePicker {
+    path: PathBuf,
+    members: Vec<String>,
+    selected: Option<usize>,
+    earlier: bool,
+    error: Option<String>,
+}
+
 struct Desktop {
     cell: Option<CellEdit>,
     session: Session,
     backup_history: BackupBrowser,
     fleet_search: FleetSearch,
+    archive_picker: Option<ArchivePicker>,
     history_dates: Option<(String, String)>,
     tools: Tools,
     management: SensorManagement,
@@ -76,6 +86,7 @@ impl Desktop {
             session: Session::default(),
             backup_history: BackupBrowser::default(),
             fleet_search: FleetSearch::default(),
+            archive_picker: None,
             history_dates: None,
             tools: Tools::default(),
             management: SensorManagement::default(),
@@ -125,16 +136,20 @@ impl Desktop {
 
     fn open(&mut self, current: &Path, earlier: Option<&Path>) -> Result<(), String> {
         self.session.open(current, earlier)?;
+        self.show_opened_model();
+        Ok(())
+    }
+
+    fn show_opened_model(&mut self) {
         self.history_dates = None;
         self.reset_model_controls();
         if self.view == View::ManageSensors && self.session.can_edit() {
             self.navigate(View::ManageSensors);
-        } else if earlier.is_some() {
+        } else if self.session.backup.is_some() {
             self.navigate(View::Differences(None));
         } else {
             self.navigate(View::Settings(None));
         }
-        Ok(())
     }
 
     fn open_history_pair(&mut self, pair: HistoryPair) -> Result<(), String> {
@@ -297,7 +312,7 @@ impl Desktop {
         let mut dialog = rfd::FileDialog::new()
             .set_parent(frame)
             .set_title(title)
-            .add_filter("ETHOS model", &["bin"]);
+            .add_filter("ETHOS model or ZIP archive", &["bin", "zip"]);
         if let Some(folder) = opened
             .or(self.session.current.as_ref())
             .and_then(|m| m.path.parent())
@@ -305,9 +320,14 @@ impl Desktop {
             dialog = dialog.set_directory(folder);
         }
         if let Some(path) = dialog.pick_file() {
-            let result = if earlier {
+            let result = if path
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
+            {
+                self.choose_archive(path, earlier)
+            } else if earlier {
                 self.session
-                    .compare_backup(&path)
+                    .compare_backup(&path, None)
                     .map(|()| self.navigate(View::Differences(None)))
             } else if self.confirm_discard(frame) {
                 self.open(&path, None)
@@ -316,6 +336,96 @@ impl Desktop {
             };
             self.report(result);
         }
+    }
+
+    fn choose_archive(&mut self, path: PathBuf, earlier: bool) -> Result<(), String> {
+        let members = zip_model_members(&path).map_err(|error| error.to_string())?;
+        self.archive_picker = Some(ArchivePicker {
+            path,
+            selected: (members.len() == 1).then_some(0),
+            members,
+            earlier,
+            error: None,
+        });
+        Ok(())
+    }
+
+    fn open_archive_selection(
+        &mut self,
+        path: &Path,
+        member: &str,
+        earlier: bool,
+    ) -> Result<(), String> {
+        if earlier {
+            self.session.compare_backup(path, Some(member))?;
+            self.navigate(View::Differences(None));
+        } else {
+            self.session.open_archive_model(path, member)?;
+            self.show_opened_model();
+        }
+        Ok(())
+    }
+
+    fn show_archive_picker(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        let Some(mut picker) = self.archive_picker.take() else {
+            return;
+        };
+        let (title, action) = if picker.earlier {
+            ("Choose earlier backup from ZIP", "Compare backup")
+        } else {
+            ("Choose current model from ZIP", "Open model")
+        };
+        let modal = egui::Modal::new(egui::Id::unique("archive_picker")).show(ctx, |ui| {
+            ui.set_width((ctx.content_rect().width() - 64.0).clamp(100.0, 650.0));
+            ui.heading(title);
+            ui.label(picker.path.display().to_string());
+            egui::ScrollArea::vertical()
+                .max_height((ctx.content_rect().height() - 200.0).max(80.0))
+                .show(ui, |ui| {
+                    for (index, member) in picker.members.iter().enumerate() {
+                        if ui
+                            .add(
+                                egui::Button::selectable(picker.selected == Some(index), member)
+                                    .wrap(),
+                            )
+                            .clicked()
+                        {
+                            picker.selected = Some(index);
+                            picker.error = None;
+                        }
+                    }
+                });
+            if let Some(error) = &picker.error {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            }
+            ui.horizontal(|ui| {
+                let open = ui
+                    .add_enabled(picker.selected.is_some(), egui::Button::new(action))
+                    .clicked();
+                (open, ui.button("Cancel").clicked())
+            })
+            .inner
+        });
+        let (open, cancel) = modal.inner;
+        if cancel || modal.should_close() {
+            return;
+        }
+        if let Some(index) = picker.selected.filter(|_| open) {
+            if picker.earlier || self.confirm_discard(frame) {
+                match self.open_archive_selection(
+                    &picker.path,
+                    &picker.members[index],
+                    picker.earlier,
+                ) {
+                    Ok(()) => {
+                        ctx.request_repaint();
+                        return;
+                    }
+                    Err(error) => picker.error = Some(error),
+                }
+            }
+        }
+        self.archive_picker = Some(picker);
     }
 
     fn navigation(&mut self, ui: &mut Ui) {
@@ -931,7 +1041,7 @@ impl Desktop {
         let mut focused = None;
         let mut dependency = None;
         self.focus_row |= self.tools.take_row_focus();
-        let modal = ui.memory(|m| m.top_modal_layer().is_some());
+        let modal = self.archive_picker.is_some() || ui.memory(|m| m.top_modal_layer().is_some());
         let restore_focus = !modal && std::mem::take(&mut self.focus_row);
         for index in start..end {
             let row = &self.rows[index];
@@ -1287,6 +1397,7 @@ impl eframe::App for Desktop {
                 }
             }
         }
+        self.show_archive_picker(ui.ctx(), frame);
         if let Some(response) = ui
             .memory(|m| m.focused())
             .and_then(|id| ui.ctx().read_response(id))
@@ -1583,6 +1694,55 @@ mod tests {
         out.extend_from_slice(&cd_offset.to_le_bytes());
         out.extend_from_slice(&[0, 0]);
         std::fs::write(path, out).unwrap();
+    }
+
+    #[test]
+    fn selecting_archive_members_preserves_open_model_roles_and_staged_edits() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+        let current = fixtures.join("throttle-after.bin");
+        let backup = fixtures.join("throttle-before.bin");
+        let archive =
+            std::env::temp_dir().join(format!("ethos-selected-model-{}.zip", std::process::id()));
+        let member = "my-archived-model.bin";
+        write_stored_zip(&archive, member, &std::fs::read(&backup).unwrap());
+
+        let mut app = Desktop::new(&[], false);
+        app.open(&current, None).unwrap();
+        let (physical_id, _) = app.session.ids(0).unwrap();
+        app.session
+            .stage(0, &format!("{physical_id:02X}"), "6803")
+            .unwrap();
+        app.choose_archive(archive.clone(), true).unwrap();
+        assert_eq!(app.archive_picker.take().unwrap().selected, Some(0));
+        app.open_archive_selection(&archive, member, true).unwrap();
+        assert_eq!(app.view, View::Differences(None));
+        assert!(app.session.can_edit());
+        assert!(app.session.unsaved);
+        assert_eq!(
+            app.session
+                .backup
+                .as_ref()
+                .unwrap()
+                .archive_member
+                .as_deref(),
+            Some(member)
+        );
+        assert!(app
+            .open_archive_selection(&archive, "missing.bin", false)
+            .is_err());
+        assert!(app.session.unsaved);
+        assert_eq!(app.session.current.as_ref().unwrap().path, current);
+        assert!(app.session.backup.is_some());
+
+        app.open_archive_selection(&archive, member, false).unwrap();
+        assert_eq!(app.view, View::Settings(None));
+        assert!(app.session.backup.is_none());
+        assert!(!app.session.can_edit());
+        assert!(!app.session.unsaved);
+        app.session.compare_backup(&current, None).unwrap();
+        assert_eq!(app.session.current.as_ref().unwrap().path, archive);
+        assert_eq!(app.session.backup.as_ref().unwrap().path, current);
+        std::fs::remove_file(archive).unwrap();
     }
 
     #[test]

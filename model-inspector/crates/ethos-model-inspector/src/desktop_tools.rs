@@ -1,9 +1,61 @@
 use crate::session::{Session, Target};
 use eframe::egui::{self, Ui};
-use ethos_model::{Dependencies, DependencyLink, HealthReport, ReferenceStatus};
+use ethos_model::{Dependencies, DependencyLink, GraphFormat, HealthReport, ReferenceStatus};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+
+fn graph_export_menu(ui: &mut Ui, label: &str) -> Option<GraphFormat> {
+    ui.menu_button(label, |ui| {
+        for (label, format) in [
+            ("Text (.txt)…", GraphFormat::Text),
+            ("JSON (.json)…", GraphFormat::Json),
+        ] {
+            if ui.button(label).clicked() {
+                ui.close();
+                return Some(format);
+            }
+        }
+        None
+    })
+    .inner
+    .flatten()
+}
+
+fn save_graph(
+    frame: &eframe::Frame,
+    graph: &Dependencies,
+    target: Option<&str>,
+    format: GraphFormat,
+) {
+    let (filter, extension) = match format {
+        GraphFormat::Text => ("Text", "txt"),
+        GraphFormat::Json => ("JSON", "json"),
+    };
+    let prefix = if target.is_some() {
+        "object-dependencies"
+    } else {
+        "dependencies"
+    };
+    if let Some(path) = rfd::FileDialog::new()
+        .set_parent(frame)
+        .set_title("Save dependency graph")
+        .set_file_name(format!("{prefix}.{extension}"))
+        .add_filter(filter, &[extension])
+        .save_file()
+    {
+        let (level, message) = match graph.save_graph(&path, target, format) {
+            Ok(()) => (rfd::MessageLevel::Info, format!("Saved {}", path.display())),
+            Err(error) => (rfd::MessageLevel::Error, error.to_string()),
+        };
+        rfd::MessageDialog::new()
+            .set_parent(frame)
+            .set_title("Dependency graph export")
+            .set_description(message)
+            .set_level(level)
+            .show();
+    }
+}
 
 struct DependencyBrowser {
     graph: Dependencies,
@@ -206,7 +258,7 @@ impl Tools {
         selected: Option<&Target>,
     ) -> Option<String> {
         let ctx = ui.ctx().clone();
-        let (dependencies_button, health_button, validation_button) = ui
+        let (dependencies_button, health_button, validation_button, export) = ui
             .horizontal_wrapped(|ui| {
                 let dependencies =
                     ui.add_enabled(selected.is_some(), egui::Button::new("Dependencies"));
@@ -215,7 +267,8 @@ impl Tools {
                     session.last_export.is_some() && self.validation.is_none(),
                     egui::Button::new("Validate in ETHOS…"),
                 );
-                (dependencies, health, validation)
+                let export = graph_export_menu(ui, "Export graph…");
+                (dependencies, health, validation, export)
             })
             .inner;
 
@@ -228,6 +281,12 @@ impl Tools {
             match session.health() {
                 Ok(report) => self.health = Some(report),
                 Err(message) => self.set_report("Model health", message),
+            }
+        }
+        if let Some(format) = export {
+            match session.dependency_graph() {
+                Ok(graph) => save_graph(frame, &graph, None, format),
+                Err(message) => self.set_report("Dependency graph export", message),
             }
         }
         if validation_button.clicked() {
@@ -263,9 +322,13 @@ impl Tools {
                 egui::Modal::new(egui::Id::unique("inspector_dependencies")).show(&ctx, |ui| {
                     ui.set_width(width);
                     browser.show(ui);
-                    ui.button("Close").clicked()
+                    let export = graph_export_menu(ui, "Export this object's graph…");
+                    (ui.button("Close").clicked(), export)
                 });
-            if modal.inner || modal.should_close() {
+            if let Some(format) = modal.inner.1 {
+                save_graph(frame, &browser.graph, Some(browser.current()), format);
+            }
+            if modal.inner.0 || modal.should_close() {
                 self.dependencies = None;
                 self.restore_row_focus = true;
             }

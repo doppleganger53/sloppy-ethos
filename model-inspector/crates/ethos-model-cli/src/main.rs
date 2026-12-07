@@ -3,11 +3,9 @@ use ethos_model::fleet::{
     parse_application_id, parse_physical_id, parse_routing, FleetIndex, SportFilter,
 };
 use ethos_model::timeline::{BackupHistory, MatchStatus};
-use ethos_model::{compare, Difference, Edit, Error, HealthReport, Model, Result};
+use ethos_model::{compare, Difference, Edit, Error, GraphFormat, HealthReport, Model, Result};
 use serde_json::json;
 use std::{collections::BTreeMap, path::PathBuf, process::ExitCode};
-
-mod graph;
 
 #[derive(Parser)]
 #[command(
@@ -199,10 +197,14 @@ fn run(opts: Options) -> Result<ExitCode> {
             }
         }
         Command::Graph { file, target } => {
-            graph::export(
-                &Model::open(&file)?.dependencies(),
+            Model::open(&file)?.dependencies().write_graph(
                 target.as_deref(),
-                structured,
+                if structured {
+                    GraphFormat::Json
+                } else {
+                    GraphFormat::Text
+                },
+                std::io::stdout().lock(),
             )?;
         }
         Command::Health { path } => return health(path, structured),
