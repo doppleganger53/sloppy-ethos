@@ -319,8 +319,13 @@ def archive_graph_workflow(gui, package, before, after, scratch):
         archive.writestr(layout_member, layout.read_bytes())
     original = path.read_bytes()
 
-    gui.shortcut_dialog("^o", OPEN, after)
-    gui.shortcut_dialog("^b", COMPARE, path)
+    def choose(label, title, source):
+        gui.press(label)
+        select_file_dialog(gui.win32, title, source)
+
+    choose("Open current model…", OPEN, after)
+    gui.shown(after.name)
+    choose("Compare earlier backup…", COMPARE, path)
     gui.shown("Choose earlier backup from ZIP")
     gui.press(gui.containing(earlier_member))
     gui.press("Compare backup")
@@ -328,16 +333,16 @@ def archive_graph_workflow(gui, package, before, after, scratch):
     gui.shown(THROTTLE)
     assert gui.find("Manage sensors").CurrentIsEnabled
 
-    gui.shortcut_dialog("^o", OPEN, path)
+    choose("Open current model…", OPEN, path)
     gui.shown("Choose current model from ZIP")
     gui.press("Cancel")
     gui.shown(THROTTLE)
-    gui.shortcut_dialog("^o", OPEN, path)
+    choose("Open current model…", OPEN, path)
     gui.press(gui.containing(layout_member))
     gui.press("Open model")
     gui.shown(f"{path.name} · {layout_member}")
     assert not gui.find("Manage sensors").CurrentIsEnabled
-    gui.shortcut_dialog("^b", COMPARE, layout)
+    choose("Compare earlier backup…", COMPARE, layout)
     gui.shown("No decoded differences.")
 
     def export(action, format_item, destination):
@@ -661,13 +666,14 @@ def main():
         with launch(exe, scratch, env) as gui:
             repair_workflow(gui, package, before, after, scratch, runtime, evidence)
             dependency_workflow(gui, package)
-            archive_graph_workflow(gui, package, before, after, scratch)
             health_workflow(gui, package, scratch, evidence)
             moved_sensor_workflow(gui, package, after, scratch)
             ambiguous_workflow(gui, package, scratch)
             history_workflow(gui, before, after, scratch)
             fleet_search_workflow(gui, package, before, after, scratch)
             read_only_board_workflow(gui, before, after, scratch)
+        with launch(exe, scratch, env) as gui:
+            archive_graph_workflow(gui, package, before, after, scratch)
         compare_sizes(exe, scratch, env, before, after, evidence)
     print("Packaged default Inspector smoke passed.")
 
