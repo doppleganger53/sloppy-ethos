@@ -3,7 +3,7 @@ use ethos_model::fleet::{
     parse_application_id, parse_physical_id, parse_routing, FleetIndex, SportFilter,
 };
 use ethos_model::timeline::{BackupHistory, MatchStatus};
-use ethos_model::{compare, Difference, Edit, Error, HealthReport, Model, Result};
+use ethos_model::{compare, Difference, Edit, Error, GraphFormat, HealthReport, Model, Result};
 use serde_json::json;
 use std::{collections::BTreeMap, path::PathBuf, process::ExitCode};
 
@@ -23,6 +23,14 @@ struct Options {
 enum Command {
     Inspect {
         file: PathBuf,
+    },
+    /// Export decoded model dependencies in text or JSON.
+    Graph {
+        /// One model file.
+        file: PathBuf,
+        /// Follow references to and from this object path, e.g. timers[0].
+        #[arg(long, value_name = "OBJECT_PATH")]
+        target: Option<String>,
     },
     /// Check for duplicate S.Port keys and missing references.
     ///
@@ -187,6 +195,17 @@ fn run(opts: Options) -> Result<ExitCode> {
                     println!("Unverified: {warning}");
                 }
             }
+        }
+        Command::Graph { file, target } => {
+            Model::open(&file)?.dependencies().write_graph(
+                target.as_deref(),
+                if structured {
+                    GraphFormat::Json
+                } else {
+                    GraphFormat::Text
+                },
+                std::io::stdout().lock(),
+            )?;
         }
         Command::Health { path } => return health(path, structured),
         Command::Bytes { file, field } => {

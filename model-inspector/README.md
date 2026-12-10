@@ -13,6 +13,11 @@ To try it with synthetic data, open `examples/throttle-after.bin` as the current
 3. Select a changed ID with a unique sensor match to see its slot in the current model. Enter the intended hexadecimal ID and choose **Stage change**, or open the matched sensor in **Manage sensors**.
 4. Choose **Preview edits**, read the **Current** and **Proposed** values, then choose **Save copy…** and enter a new filename. The inspector verifies the saved copy. Choose **Validate in ETHOS…** for an optional firmware read-back.
 
+To open a model from a ZIP, choose the archive in either file picker, then
+select the member to open. You can compare a ZIP member with a loose model or
+with another ZIP member. The member path appears beside the archive name.
+Archives are read directly. An archived current model opens in read-only mode.
+
 Settings and differences follow the [FrSky Model Setup menu order](https://ethos-doc.frsky-rc.com/model-setup/overview/). File metadata and opaque regions appear after the radio's settings. All non-telemetry-ID rows display `Read only` (or `Opaque` / `Unresolved enum`) in **Model settings** for side-by-side inspection, byte views, and dependency analysis.
 
 The ID shown by the backup is a comparison value. Choose repair values from your actual sensor configuration.
@@ -20,6 +25,12 @@ The ID shown by the backup is a comparison value. Choose repair values from your
 ## Trace references and check model health
 
 Use Tab to reach a result and the up and down arrows to move between rows. Choose **Dependencies** or press Shift+F10 on a row. **References** shows what that object uses. **Referenced by** shows what uses it. Follow a name and zero-based slot to see the next object. The referring field appears under each link. Switch direction at any step, use **Back** to retrace it or **Close** to return to the row. Following a link to an earlier step returns there.
+
+Choose **Export graph…** to save the full current model dependency graph.
+In **Dependencies**, choose **Export this object's graph…** to follow chains
+into and out of the object currently shown. Exports reflect staged edits.
+Choose text or JSON and save to a new file. Both formats include referring
+fields, reference direction and coverage notes.
 
 Choose **Health check** to check the current model, including staged edits. Incomplete sensor drafts are excluded. Use **Show** beside a finding to select its sensor or referring field. The check leaves the model unchanged. Run it again after staging a repair.
 
@@ -93,6 +104,8 @@ The ZIP also includes **ethos-model.exe**. These examples inspect, compare a bac
 
 ```powershell
 .\ethos-model.exe inspect current.bin
+.\ethos-model.exe graph current.bin
+.\ethos-model.exe graph current.bin --target 'timers[0]' --json
 .\ethos-model.exe health current.bin
 .\ethos-model.exe health C:\Backups --json
 .\ethos-model.exe diff backup.bin current.bin --json
@@ -105,6 +118,23 @@ The ZIP also includes **ethos-model.exe**. These examples inspect, compare a bac
 For `fleet-find`, supply `--physical-id`, `--application-id`, or both (and optional `--module`, `--band`, `--routing`, `--sub-id`) to list matched models and slots, unaffected models, and unreadable or unsupported files separately without modifying any input files.
 
 For a timeline, `--model` also accepts a filename or a path to a specific backup file. Use a selector like `ETHOS_202605061430_A1B2.zip::radio/models/Glider/MyGlider.bin` to start from a particular ZIP member. JSON reports the archive as `path` and the file inside it as `archive_member`. Omit `--json` for a readable report. Use `--include-runtime` to include the runtime counter. When the report lists ambiguous candidates, pass the displayed `--select` value, for example `--select 1=0`. These zero-based indices identify a snapshot and one of its model files. Repeat the option to confirm additional dates.
+
+### Dependency graph export
+
+`graph` reads one model and writes the same decoded relationships used by the
+desktop **Dependencies** view to standard output. The full export includes
+decoded objects with no known links. Pass `--target` the exact object path shown
+in the graph, including the zero-based slot when present. The export follows
+chains of references into the target and chains out of it, even across cycles.
+Each edge points from the referring object to the referenced object and shows
+the field that stores the reference.
+
+With `--json`, `target` is the selected path or `null` for a full export.
+`nodes` have a `path` and readable `label`. Each entry in `edges` has a
+`from` path, a `to` path, a `field` and a `status` of `resolved`, `missing`
+or `unresolved`. See `coverage` in either output for model-wide limits and
+the [reference coverage matrix](docs/DEPENDENCIES.md) for supported relationships.
+An unknown target or unreadable model produces an error on standard error.
 
 ### Health reports
 

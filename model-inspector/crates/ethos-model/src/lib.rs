@@ -5,6 +5,7 @@ mod dependencies;
 mod discovery;
 mod edit;
 pub mod fleet;
+mod graph;
 mod health;
 mod legacy;
 mod logic;
@@ -20,7 +21,9 @@ mod variables;
 
 pub use compare::{compare, DiffKind, Difference};
 pub use dependencies::{DeletePreview, Dependencies, DependencyLink, ReferenceStatus};
+pub use discovery::{open_zip_model, zip_model_members};
 pub use edit::{Change, Edit};
+pub use graph::GraphFormat;
 pub use health::{HealthDefect, HealthReport};
 pub use sensor_edit::{SensorCopy, SensorDraft, SENSOR_FIELDS};
 use serde::Serialize;
