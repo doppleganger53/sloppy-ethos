@@ -438,6 +438,7 @@ assert_equal(hapticRefreshCount, 1, "explicit long press should refresh once")
 assert_equal(#hapticCalls, 1, "explicit long press should trigger one haptic call")
 assert_equal(hapticCalls[1], 200, "numeric haptic call should be first choice")
 assert_equal(#hapticWidget.sensors, 1, "long press should refresh sensors")
+assert_equal(hapticWidget.deepScanPending, false, "direct sensor results finish the refresh immediately")
 
 local toneCalls = {}
 local toneRefreshCount = 0
@@ -482,6 +483,67 @@ os.clock = function()
   return wakeupClock
 end
 local savedIsVisible = _G.lcd.isVisible
+
+do
+  _G.CATEGORY_SENSOR = 41
+  _G.CATEGORY_TELEMETRY = 42
+  local present = false
+  local probes = {}
+  _G.system = {
+    getSource = function(request)
+      if request.member == 0 then
+        probes[#probes + 1] = request.category
+        if present and request.category == 42 then
+          return { name = "Receiver" }
+        end
+      end
+    end,
+  }
+  local scan = test.create()
+  local function nextStep()
+    wakeupClock = wakeupClock + 0.1
+    test.wakeup(scan)
+  end
+  local function renderedMessage()
+    local message
+    _G.lcd.drawText = function(_, y, text)
+      if y == 20 then
+        message = text
+      end
+    end
+    test.drawSensorRows(scan)
+    _G.lcd.drawText = savedDrawText
+    return message
+  end
+
+  assert_equal(#probes, 0, "creation defers category probes")
+  nextStep()
+  assert_equal(#probes, 1, "one category per wakeup")
+  assert_equal(renderedMessage(), "Scanning sensors...", "keep scanning after the first empty category")
+  nextStep()
+  assert_equal(probes[2], 42, "probe the second category")
+  assert_equal(renderedMessage(), "No sensors configured.", "finish an empty scan")
+  assert_equal(scan.lastInvalidate, wakeupClock, "repaint when scanning finishes with unchanged empty rows")
+  nextStep()
+  assert_equal(#probes, 2, "completed empty scans stay idle")
+
+  present = true
+  assert_true(test.event(scan, _G.EVT_TOUCH, _G.EVT_TOUCH_LONG, 30, 160), "retry discovery by long press")
+  nextStep()
+  nextStep()
+  assert_equal(#scan.sensors, 1, "refresh discovers a sensor in the second category")
+  nextStep()
+  assert_equal(scan.deepScanPending, false, "finish expanding the discovered category")
+  present = false
+  assert_true(test.event(scan, _G.EVT_TOUCH, _G.EVT_TOUCH_LONG, 30, 160), "refresh after removal")
+  nextStep()
+  nextStep()
+  assert_equal(#scan.sensors, 0, "completed empty refresh clears previous rows")
+  assert_equal(renderedMessage(), "No sensors configured.", "empty after removing all sensors")
+  _G.CATEGORY_SENSOR = nil
+  _G.CATEGORY_TELEMETRY = nil
+  wakeupClock = 0
+end
 
 local pollingSourceRequests = {}
 _G.system = {

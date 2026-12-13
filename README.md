@@ -18,6 +18,11 @@ If you want to play around with finding repeatable, low-maintenance ways to effi
 
 **[Make your first widget](docs/FIRST_WIDGET.md)** · **[Download an existing script](#download-latest-script-releases)**
 
+**[Check radio and firmware compatibility](tools/sim/lab/README.md)** ·
+View the matrix in the **ETHOS compatibility lab** run summary under Actions.
+The downloadable report includes screenshots, expected and actual readings,
+layout warnings and simulator logs.
+
 Ethos Lua script workspace. Current active script directories include
 `SensorList`, `BoundryMap`, `SmartMapper`, `SportIdRepair`, and `ethos_events`.
 
@@ -96,6 +101,8 @@ python tools/sim/harness/run.py headless --suite tools/sim/harness/suites/Sensor
 
 - The [WebSimulator harness](tools/sim/harness/README.md) also opens an isolated GUI.
   Read `persistDir` in its result to see where the scripts were staged.
+- For behavior and screenshot checks across both X20 models, install the
+  [lab prerequisites](tools/sim/lab/README.md#run-it) and run `python -m tools.sim.lab`.
 - Use headless harness runs as the repeatable simulator layer between script-local Lua/pytest tests and manual Ethos Suite or physical-radio checks.
 
 ### 30-Second First Run

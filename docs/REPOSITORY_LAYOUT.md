@@ -26,6 +26,8 @@ This document explains the purpose of the top-level folders and key root files i
   - `tools/create_todo_issues.py`: utility to create TODO-tracking GitHub issues.
   - `tools/deploy.config.example.json`: template for local simulator-path config.
   - `tools/config/stylua.toml`: Lua formatting configuration for StyLua workflows.
+  - [WebSimulator harness](../tools/sim/harness/README.md) for runtime downloads, startup checks and GUI previews.
+  - [Compatibility lab](../tools/sim/lab/README.md) for automated behavior checks, screenshots and firmware reports.
 
 ### `requirements/`
 

@@ -170,4 +170,5 @@ async function main() {
   process.exit(result.status === "success" ? 0 : result.status === "script_failure" ? 20 : 10);
 }
 
-main();
+module.exports = { writeHostTree, findScriptErrors };
+if (require.main === module) main();

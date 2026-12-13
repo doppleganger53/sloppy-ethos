@@ -10,6 +10,7 @@ This document describes tooling and release procedures.
 
 - Python 3.9+
 - Lua tooling on PATH (`lua`, `luac`)
+- Node.js 24 for the [compatibility lab](../tools/sim/lab/README.md)
 - Optional: `stylua` for formatting
 
 ## Parent Workspace Boundary
@@ -31,6 +32,9 @@ This document describes tooling and release procedures.
   `python tools/build.py --help`
 - For an isolated headless or GUI run, use the examples in the
   [WebSimulator harness guide](../tools/sim/harness/README.md).
+- For repeatable behavior and screenshot checks, run `python -m tools.sim.lab`.
+  Use `--project SensorList` to focus on a single script. See the
+  [lab guide](../tools/sim/lab/README.md) for baselines and firmware monitoring.
 
 ## Desktop model inspector development
 

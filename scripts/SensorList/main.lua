@@ -316,12 +316,10 @@ local function getSensorList(widget, allowDeepScan)
       end
     end
 
-    if not allowDeepScan then
-      debug.strategy = "deferred-deep-scan"
-      return {}, debug
-    end
-
-    if type(widget) ~= "table" then
+    if not allowDeepScan or type(widget) ~= "table" then
+      if type(widget) == "table" then
+        widget.deepScanPending = true
+      end
       debug.strategy = "deferred-deep-scan"
       return {}, debug
     end
@@ -397,7 +395,7 @@ local function getSensorList(widget, allowDeepScan)
       widget.deepScanCategories = nil
       widget.deepScanIndex = 1
     end
-    debug.strategy = "deferred-deep-scan"
+    debug.strategy = widget.deepScanPending and "deferred-deep-scan" or "deep-scan"
     return {}, debug
   end
 
@@ -807,6 +805,9 @@ local function refreshSensors(widget, allowDeepScan)
     return
   end
   local refreshStart = os.clock()
+  local wasScanning = widget.deepScanPending
+  -- Consume this step. Discovery queues another only if work remains.
+  widget.deepScanPending = false
   local raw, debug = getSensorList(widget, allowDeepScan)
   local afterSource = os.clock()
   widget.lastRawCount = #raw
@@ -814,12 +815,12 @@ local function refreshSensors(widget, allowDeepScan)
   local normalized = normalizeSensors(raw, widget)
   local strategy = debug and debug.strategy or "unknown"
 
-  if strategy == "deferred-deep-scan" and #normalized == 0 then
-    if type(widget) == "table" and widget.sourceCategory == nil and type(system.getSource) == "function" then
-      widget.deepScanPending = true
-    end
-    clearWidgetError(widget)
+  -- The status text can change even when both row signatures are empty.
+  if #normalized == 0 and wasScanning ~= widget.deepScanPending then
     widget.needsInvalidate = true
+  end
+  if widget.deepScanPending and #normalized == 0 then
+    clearWidgetError(widget)
     return
   end
 
@@ -951,7 +952,6 @@ local function triggerManualRefresh(widget)
   end
   widget.deepScanCategories = nil
   widget.deepScanIndex = 1
-  widget.deepScanPending = true
   if widget.sourceCategory ~= nil then
     widget.sourceMaxMember = CATEGORY_EXPANSION_STEP
   end
