@@ -4,6 +4,9 @@ This harness downloads cached Ethos WebSimulator runtimes, stages repository
 scripts with the same install contract as `tools/build.py`, and runs repeatable
 smoke checks against the staged project or project set.
 
+For automated touch, telemetry and visual checks across several releases,
+run the [compatibility lab](../lab/README.md). It shares this runtime cache.
+
 From the repository folder, choose a radio/version (or a checked-in suite).
 In PowerShell, give each independent preview a fresh scratch path:
 

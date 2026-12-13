@@ -25,6 +25,8 @@ Reusable guidance for Ethos runtime behavior, API quirks, simulator differences,
 
 - Simulator touch and icon behavior can diverge from the radio, so validate event mappings and resource assumptions on hardware before treating simulator behavior as authoritative.
 - Tool and icon assets may need Ethos-specific dimensions or placement to load consistently across radio and simulator contexts.
+- The [compatibility lab](../../../../../tools/sim/lab/README.md) uses normal factory initialization before creating default settings. On X20RS-FCC 26.1.2 and 26.2.1 and X20PROAW-FCC 26.2.1, `noInitialRun: true` left the model mount empty and writing defaults stalled. Check the mount and use a process deadline.
+- The 26.x lab targets accept S.Port frames from the WebSimulator host. A Lua system tool cannot call the macro-only injection function. The 1.6 targets use a DIY sensor for value checks.
 
 ## File And Deploy Conventions
 

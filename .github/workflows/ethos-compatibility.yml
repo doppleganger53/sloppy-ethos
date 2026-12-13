@@ -1,0 +1,67 @@
+name: ETHOS compatibility lab
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/**'
+      - 'tools/sim/**'
+      - 'tools/build.py'
+      - 'tests/test_lab*.py'
+      - 'requirements/dev.txt'
+      - '.github/workflows/ethos-compatibility.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/**'
+      - 'tools/sim/**'
+      - 'tools/build.py'
+      - 'tests/test_lab*.py'
+      - 'requirements/dev.txt'
+      - '.github/workflows/ethos-compatibility.yml'
+  schedule:
+    - cron: '17 8 * * 1'
+  workflow_dispatch:
+    inputs:
+      latest:
+        description: Test new stable firmware against the reviewed screenshots
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  simulate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - run: python -m pip install -r requirements/dev.txt
+      - name: Exercise scripts and compare visual baselines
+        env:
+          LATEST: ${{ github.event_name == 'schedule' || inputs.latest }}
+        run: |
+          flags=()
+          if [[ "$LATEST" == "true" ]]; then flags+=(--latest); fi
+          python -m tools.sim.lab --output "$RUNNER_TEMP/ethos-report" "${flags[@]}"
+      - name: Show compatibility matrix
+        if: always()
+        run: |
+          if [[ -f "$RUNNER_TEMP/ethos-report/summary.md" ]]; then
+            cat "$RUNNER_TEMP/ethos-report/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ethos-compatibility-report
+          path: ${{ runner.temp }}/ethos-report/
+          if-no-files-found: error
+          retention-days: 30

@@ -4,6 +4,22 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-12
+
+### Added
+
+- Added the ETHOS compatibility lab for all five scripts on X20RS-FCC and
+  X20PROAW-FCC across ETHOS 1.6.6, 1.6.8, 26.1.2 and 26.2.1. Run
+  `python -m tools.sim.lab` to compare behavior and screenshots in isolated
+  WebSimulators and review layout warnings, logs and pixel differences.
+- Added GitHub Actions reports for relevant pull requests and main branch
+  changes, plus weekly checks for new stable firmware.
+
+### Fixed
+
+- SensorList 1.0.2 finishes discovery on empty models and clears stale rows
+  after the last sensor is removed and the list is refreshed.
+
 ## [BoundryMap v0.2.0] - 2026-07-17
 
 ### Added

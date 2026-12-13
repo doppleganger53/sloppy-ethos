@@ -24,7 +24,8 @@ color-grouped to make true duplicates easier to identify.
 - Alternating row bands improve left-to-right readability across the visible columns.
 - List navigation is manual via wheel/button/touch scrolling (no forced auto-scroll).
 - Sensor discovery uses staged background expansion after initial load so large sensor lists can populate without tripping the Ethos callback instruction budget.
-- Manual long-press queues a fresh staged refresh and triggers best-effort completion feedback (`system.playHaptic` fallback to `system.playTone`).
+- If the scan finds no sensors, the widget shows `No sensors configured.`
+- Long-press after adding or removing sensors to scan again. The widget acknowledges the request with `system.playHaptic` or, if unavailable, `system.playTone`.
 
 ## Widget Option
 

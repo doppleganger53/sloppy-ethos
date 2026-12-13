@@ -69,6 +69,10 @@ Each widget instance owns state in the `widget` table, including:
   across `wakeup()` ticks so large sensor lists can finish loading without
   exhausting the Ethos callback instruction budget.
 
+Each wakeup consumes one pending step. When the last category is empty,
+the scan finishes, clears stale rows and invalidates the display even when
+the previous row list was also empty. A long press starts another scan.
+
 ## Event And Input Flow
 
 The `event()` callback handles user-driven interactions:

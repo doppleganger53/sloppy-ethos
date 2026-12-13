@@ -15,6 +15,7 @@ DOC_FILES = [
     REPO_ROOT / "docs" / "ETHOS_26_1_COMPATIBILITY.md",
     REPO_ROOT / "docs" / "REPOSITORY_LAYOUT.md",
     REPO_ROOT / "tools" / "sim" / "harness" / "README.md",
+    REPO_ROOT / "tools" / "sim" / "lab" / "README.md",
     *sorted((REPO_ROOT / "scripts").glob("*/README.md")),
     REPO_ROOT / "CONTRIBUTING.md",
     REPO_ROOT / ".github" / "PULL_REQUEST_TEMPLATE.md",
