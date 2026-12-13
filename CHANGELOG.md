@@ -4,6 +4,22 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [SensorList v1.0.2] - 2026-12-13
+
+### Fixed
+
+- SensorList now finishes scanning an empty model and displays `No sensors configured.` instead of staying on `Scanning sensors...`.
+- After you remove the last sensor, long-press the widget to rescan and clear the old rows.
+
+### Verification
+
+- Tested empty models, sensor discovery, live value updates and sorting on the X20RS-FCC and X20PROAW-FCC WebSimulators with ETHOS 1.6.6, 1.6.8, 26.1.2 and 26.2.1.
+- Lua regression tests cover rescanning after sensor removal. Physical radio behavior has not been retested for this patch.
+
+### Installation
+
+Download `SensorList-1.0.2.zip`, import it into ETHOS Suite and sync the script to your radio.
+
 ## [1.1.0] - 2026-12-12
 
 ### Added
