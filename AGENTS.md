@@ -1,86 +1,44 @@
-# AGENTS.md
+# Working in sloppy-ethos
 
-This checkout owns ETHOS scripts, build and simulator tooling, and the
-standalone Model Inspector. A standalone checkout needs no parent workspace.
-Desktop telemetry log analysis belongs to SloppyLogExplorer. Other log viewers
-in EthosLua are references unless explicitly targeted.
+This repository owns ETHOS Lua scripts and widgets in `scripts/`, the builder
+`tools/build.py` and the WebSimulator harness and compatibility lab in `tools/sim/`.
+The standalone `model-inspector/` is retiring under [#164](https://github.com/doppleganger53/sloppy-ethos/issues/164).
+Route new ETHOS decoder, Model Explorer and telemetry log work to
+[RustyLogExplorer](https://github.com/doppleganger53/RustyLogExplorer).
 
-## Required Startup Workflow
+## Start with the task
 
-1. If starting in EthosLua, use its routing policy. Resolve the selected
-   checkout with `git rev-parse --show-toplevel` and run repository commands
-   there. Before editing, inspect `git status --short --branch`.
-2. Apply the [branch gate](#session-branch-gate) for the requested work.
-   Preserve unrelated edits. Keep sibling checkouts read-only unless the user
-   targets them. Check license and record attribution before reusing material.
-3. Identify the behavior to preserve or change. Diagnose the cause, including
-   stale local state where relevant. Add compatibility code only for a verified
-   requirement and document when it can be removed.
+| Task | Start here |
+| --- | --- |
+| Turn a pilot's idea into a widget | [First widget](docs/FIRST_WIDGET.md) and [ETHOS runtime notes](docs/EthosPlatform.md) |
+| Change SensorList | [Behavior and checks](docs/SensorList.md) |
+| Build, test or deploy | [Development](docs/DEVELOPMENT.md) and the affected script's README |
+| Prepare a script or bundle | [Versioning and release](docs/RELEASE.md) |
 
-## Session Branch Gate
+Check the Git root and working tree. Read the live issue and linked PR when
+available. Use a working branch or worktree and preserve unrelated edits.
+Don't commit directly to `main` unless explicitly requested. Keep work local
+until authorized to push, open a PR, merge, tag or publish.
 
-- **Research or review.** Use read-only checks. Historical issue numbers,
-  archived prompts and comparisons do not authorize edits or trigger preflight.
-- **Local edits or experiments.** Use a short-lived working branch by default.
-  Honor an explicit request to edit on `main` without asking again.
-- **Implementing an issue or its prompt.** Follow the
-  [branch and worktree gate](deslopification/prompts/templates/ISSUE_RESOLUTION_TEMPLATE.md#branch-and-worktree-gate-required-before-editing).
-  Verify the live issue, repository and PR head. Run issue preflight with
-  `--target-branch` set to the independently verified target before editing.
-  Never use `main`. Use `--resume` only for reviewed edits belonging to this issue.
-- **Release work.** Use the procedure for the artifact below. Preparation is
-  local. Push, merge, tag or publish only as authorized by the user.
+Store private maps in `scripts/BoundryMap/assets/maps/`. Keep these maps,
+`tools/deploy.config.json`, local paths and personal model backups out of Git
+and public artifacts. Treat sibling checkouts as read-only references.
+Check licenses and credit reused material.
 
-## Validation Policy
+## Validation Matrix
 
-Identify what could regress and run the smallest checks that demonstrate the
-outcome. Inspect the affected callers, nearby tests and CI. Add coverage for
-gaps. Combine the relevant rows for mixed work and run the full Python suite
-for broad changes. Verify writes against disposable inputs and destinations.
-
-### Validation Matrix
+Combine applicable rows. Run `python -m pytest -q` for broad changes.
 
 | Work | Required evidence |
 | --- | --- |
-| Guidance, documentation or prompts | Follow changed instructions as a reader. Check links, commands and relevant prompt safeguards with the [documentation checks](docs/DEVELOPMENT.md#running-the-python-tests). |
-| ETHOS widget, script or runtime | Parse each changed Lua file with `luac -p`. Use StyLua in check mode for formatting. Run script-local tests and the matching [WebSimulator suite or preview](tools/sim/harness/README.md) for runtime behavior. |
-| Model decoding, comparison, repair or desktop UI | Preserve original files and unsupported fields. Run the [Inspector workspace checks](model-inspector/README.md#build-and-verify-from-source) on representative fixtures. For Windows UI or packaging changes, build the ZIP and run both packaged smoke checks. |
-| Build, simulator or workflow tools | Run the [tests for the affected operation](docs/DEVELOPMENT.md#running-the-python-tests). Exercise refused operations as well as successful ones when changing a safety check. |
-| Packaging or release | Build the affected artifact and inspect its contents. For public artifacts, follow the source, validation and publication gates for that artifact. |
+| Guidance or docs | Follow changed instructions and run the [documentation checks](docs/DEVELOPMENT.md#running-the-python-tests). |
+| ETHOS Lua | Run `luac -p` and `stylua --check --config-path tools/config/stylua.toml` on each changed file, then script-local tests. Check behavior with the [harness](tools/sim/harness/README.md) (`tools/sim/harness/run.py`) or [lab](tools/sim/lab/README.md) (`python -m tools.sim.lab`). |
+| Legacy Inspector maintenance | Preserve originals and unsupported fields. Run [fixture tests](model-inspector/README.md#build-and-verify-from-source). For Windows UI or packaging changes, also build the ZIP and run both packaged smoke checks. |
+| Build, simulator or workflow tools | Test affected operations, including refused writes and successful cases on disposable data. |
+| Packaging or release | Inspect the ZIP, e.g. after `python tools/build.py --project SensorList --dist`. For public artifacts follow the [release runbook](docs/RELEASE.md). |
 
-For pilot ideas, establish the desired behavior, radio and firmware. Verify
-APIs against matching FrSky sources and release assets. Give the pilot
-something to try with an expected result. Use isolated simulator state unless
-asked to update a named installation. Claim radio behavior only from an
-observation on the named hardware and firmware.
-
-## Timeout And Failure Handling
-
-Diagnose a stalled check before retrying. Increase the timeout if useful and
-safe. Report the command, failure and coverage gap if it cannot finish.
-
-## Release And Versioning Guardrails
-
-- For scripts and repository bundles, follow the [versioning policy](docs/DEVELOPMENT.md#main-branch-release-and-versioning-policy)
-  and [release procedure](deslopification/prompts/templates/RELEASE_RESOLUTION_TEMPLATE.md).
-  Advertise only published releases in the README download list.
-- The [Model Inspector](model-inspector/README.md#build-and-verify-from-source)
-  has an independent Windows package and tag-triggered draft release.
-
-## Documentation And Memory Sync
-
-Update affected user-facing instructions and links with the change.
-Consult the [current-state index](deslopification/memory/CURRENT_STATE.md)
-or search the [catalog](deslopification/memory/CATALOG.md) only when prior
-decisions or unresolved work matter. Verify dated claims against current evidence.
-Preserve history. Use the [memory guide](deslopification/memory/README.md)
-to record durable findings or handoffs and refresh the catalog.
-
-## Definition Of Done (Before Commit/Push)
-
-- Review the diff and checkout status for scope, generated files, secrets and
-  private data. Flag any exposure.
-- Report checks run, observed outcomes, target and gaps. If a pilot check
-  remains, give the smallest next step and what to report back.
-- For contributions, use the [branch and merge conventions](docs/DEVELOPMENT.md#branch-roles-and-naming)
-  and [bug report guidance](CONTRIBUTING.md#bug-report-quality).
+For pilot ideas, establish the desired behavior, radio and firmware. Verify APIs
+against matching FrSky sources and release assets. Use isolated simulator state
+unless asked to update a named installation. Give the pilot one check with an
+expected result. Report the tested target, observations and gaps. Claim radio
+behavior only from observations on that hardware and firmware.

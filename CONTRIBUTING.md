@@ -15,49 +15,28 @@ review it.” The draft stays local. You decide whether to paste the idea into a
 
 ## Workflow
 
-1. Open this repository in your assistant. Ask it to read [AGENTS.md](AGENTS.md)
-   and find the open issue for the change. If a new issue is needed, review a
-   local draft and submit it when ready. If you started from the parent
-   `EthosLua` workspace, read its `AGENTS.md` and enter `sloppy-ethos/`.
-2. Ask the assistant to prepare the [issue branch](docs/DEVELOPMENT.md#branch-roles-and-naming)
-   and run the [startup checks](AGENTS.md#required-startup-workflow). A branch
-   keeps this contribution together while you try it.
-3. Keep the change focused. Ask the assistant to follow the project's
-   [versioning policy](docs/DEVELOPMENT.md#main-branch-release-and-versioning-policy)
-   and [validation matrix](AGENTS.md#validation-matrix) for the files it changes.
-   For installable script files or optional local assets, follow the
-   [packaging documentation](docs/DEVELOPMENT.md#packaging-behavior).
-4. Ask the assistant to draft the [PR description](.github/PULL_REQUEST_TEMPLATE.md)
-   locally. Review the change, steps another pilot can repeat, what you observed,
-   and what still needs a simulator or radio test.
-5. When you choose to share, use **Fork** on GitHub to create a copy under your
-   account. Have the assistant help you save the changes in a commit and
-   upload (push) the contribution branch to **your fork**. On the original
-   repository, choose **New pull request → compare across forks**, select the
-   original project's `main` as the base and your fork's branch as the head.
-   Check the displayed changes, paste your reviewed description, and submit it.
-6. Link the issue. Use a closing keyword such as `Closes #29` when the PR
-   resolves it, or `Refs #29` for partial work. Maintainers handle review and
-   [merge](docs/DEVELOPMENT.md#branch-roles-and-naming), then follow the
-   [release workflow](docs/DEVELOPMENT.md#release-workflow) for publication.
+1. Describe what should change and how to tell it worked. Check the live issue
+   and related pull requests if available. A small fix can go directly to a PR.
+2. Work on a [short-lived branch](docs/DEVELOPMENT.md#working-on-a-change).
+   Keep your changes, tests and affected instructions together. Check the
+   [versioning rules](docs/RELEASE.md#scope-and-versions) for installable changes.
+3. Use the [validation matrix](AGENTS.md#validation-matrix). For a widget,
+   try a realistic reading and a missing source. Keep private maps, backups,
+   personal paths and local simulator settings out of the changes and reports.
+4. Draft the [PR description](.github/PULL_REQUEST_TEMPLATE.md). Include repeatable
+   steps, what you observed, and anything that still needs simulator or radio testing.
+5. When ready to share, push your branch to your fork. On GitHub choose
+   **New pull request → compare across forks** with the project's `main` as
+   base and your branch as head. Link related issues. Use `Closes #29` for a
+   resolution or `Refs #29` for partial work.
 
-## Reference Checkouts
+Maintainers handle review, merging and [publication](docs/RELEASE.md).
+Only link script downloads after verifying the published asset.
 
-Keep sibling projects read-only unless the user requests an update.
-Follow the [workspace boundary](docs/DEVELOPMENT.md#parent-workspace-boundary)
-and verify license and attribution before reusing material.
+## Reference checkouts
 
-## Documentation Changes
-
-- Follow the [validation matrix](AGENTS.md#validation-matrix); documentation
-  changes are complete when the relevant checks pass. Include the results in
-  the PR `Verification` section.
-- Follow [release guardrails](AGENTS.md#release-and-versioning-guardrails) for
-  published download links; do not advertise unreleased script artifacts.
-- Put script-owned tests under `scripts/{ProjectName}/tests/`; keep generic
-  repository tooling and documentation contracts under root `tests/`.
-- Follow [documentation and memory sync](AGENTS.md#documentation-and-memory-sync)
-  for durable findings or handoff notes.
+Keep sibling projects read-only unless an update is requested. Check the
+license and credit the original source before reusing code, docs or assets.
 
 ## Bug Report Quality
 
@@ -71,8 +50,8 @@ and use GitHub uploads or stable raw links for screenshots.
 - Include context in the body when behavior changes.
 - Avoid mixing refactors and feature changes in the same commit when possible.
 
-## Coding Notes
+## Coding notes
 
-- Keep Ethos callbacks defensive (`paint`, `wakeup`, etc.) to avoid runtime crashes from unexpected callback invocation contexts.
-- Prefer incremental performance changes; simulator can hit instruction limits quickly.
-- Keep widget behavior deterministic and readable first, then optimize.
+See the [ETHOS runtime notes](docs/EthosPlatform.md) for callback safety,
+instruction limits and simulator differences. Keep script tests with the script
+and repository tooling tests under [tests](tests/).

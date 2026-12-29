@@ -1,4 +1,4 @@
-# Prompt: Implement Issue #10 (Acceptable Conflict Definitions)
+# Historical prompt for issue #10 (Acceptable Conflict Definitions)
 
 ## Canonical Issue
 
@@ -6,7 +6,6 @@
 - Title: `[Enhancement] Support acceptable conflict definitions`
 - Labels: `enhancement`
 - Snapshot state: open on `2026-02-26`
-- Target branch (default): `feature/10-acceptable-conflict-definitions` (or as user-directed for current workflow)
 
 ## Mission
 
@@ -17,18 +16,10 @@ known-safe duplicates are de-emphasized without being hidden.
 
 - `AGENTS.md`
 - `docs/SensorList/SENSORLIST_ARCHITECTURE.md`
-- `deslopification/prompts/SensorList-Roadmap-AcceptableConflicts.md`
+- `deslopification/prompts/todo/SensorList-Roadmap-AcceptableConflicts.md`
 - `scripts/SensorList/main.lua`
 - `scripts/SensorList/tests/lua/test_sensorlist.lua`
 - `scripts/SensorList/tests/test_sensorlist_widget.py`
-
-## Branch/Worktree Gate (Required Before Editing)
-
-Follow the [issue branch and worktree gate](../templates/ISSUE_RESOLUTION_TEMPLATE.md#branch-and-worktree-gate-required-before-editing).
-Verify the live issue, linked PR head and available branches before using the
-snapshot's default. In the selected worktree, substitute the verified branch
-name for `{TARGET_BRANCH}` and run
-`python tools/session_preflight.py --mode issue --issue-number 10 --issue-kind enhancement --slug acceptable-conflict-definitions --target-branch {TARGET_BRANCH}`.
 
 ## Scope
 

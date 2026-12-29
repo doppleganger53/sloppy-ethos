@@ -50,7 +50,7 @@ confirm that it is still pinned to the tracked `26.1` branch.
 - Use the [isolated WebSimulator smoke](../tools/sim/harness/README.md) with
   the [SensorList X20RS-FCC suite](../tools/sim/harness/suites/SensorList-X20RS-FCC.json)
   or another supported target. A Suite deployment is a separate
-  change to a named installation; see [validation policy](../AGENTS.md#validation-policy).
+  change to a named installation. See the [validation matrix](../AGENTS.md#validation-matrix).
 - Treat simulator results as the default reproducible baseline, but require
   physical-radio confirmation for issues that depend on touch events, icon
   loading, or source-handle behavior that may diverge from the simulator.

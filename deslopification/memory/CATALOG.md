@@ -1,6 +1,6 @@
 # Memory Catalog
 
-Index of all memory artifacts in this folder.
+Frozen index of [historical notes](README.md). No regeneration is needed.
 
 Control files (not indexed in entries):
 - [README.md](README.md)

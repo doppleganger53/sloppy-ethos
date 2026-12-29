@@ -1,4 +1,4 @@
-# Prompt: Implement Issue #14 (Sensor Values Column)
+# Historical prompt for issue #14 (Sensor Values Column)
 
 ## Canonical Issue
 
@@ -6,7 +6,6 @@
 - Title: `[Enhancement] Sensor Values`
 - Labels: `enhancement`
 - Snapshot state: open on `2026-02-26`
-- Target branch (default): `feature/14-sensor-values-column` (or as user-directed for current workflow)
 
 ## Mission
 
@@ -23,14 +22,6 @@ Add an optional sensor-value display mode to `SensorList`:
 - `docs/SensorList/SENSORLIST_ARCHITECTURE.md`
 - `scripts/SensorList/tests/lua/test_sensorlist.lua`
 - `scripts/SensorList/tests/test_sensorlist_widget.py`
-
-## Branch/Worktree Gate (Required Before Editing)
-
-Follow the [issue branch and worktree gate](../templates/ISSUE_RESOLUTION_TEMPLATE.md#branch-and-worktree-gate-required-before-editing).
-Verify the live issue, linked PR head and available branches before using the
-snapshot's default. In the selected worktree, substitute the verified branch
-name for `{TARGET_BRANCH}` and run
-`python tools/session_preflight.py --mode issue --issue-number 14 --issue-kind enhancement --slug sensor-values-column --target-branch {TARGET_BRANCH}`.
 
 ## UI Output Contract
 

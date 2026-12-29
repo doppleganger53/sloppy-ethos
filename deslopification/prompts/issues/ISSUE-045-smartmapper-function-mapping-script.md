@@ -1,4 +1,4 @@
-# Prompt: Implement Issue #45 (SmartMapper Function Mapping Script)
+# Historical prompt for issue #45 (SmartMapper Function Mapping Script)
 
 ## Canonical Issue
 
@@ -6,21 +6,12 @@
 - Title: `[Enhancement] SmartMapper function mapping script`
 - Labels: `enhancement`
 - Snapshot state: open on `2026-03-01`
-- Target branch (default): `feature/45-smartmapper-function-mapping-script` (or as user-directed for current workflow)
 
 ## Mission
 
 Create a widget named `SmartMapper` that inspects existing model configuration
 and builds a readable function-to-input mapping across mixes, logic switches,
 trims, special functions, and related controls.
-
-## Branch/Worktree Gate (Required Before Editing)
-
-Follow the [issue branch and worktree gate](../templates/ISSUE_RESOLUTION_TEMPLATE.md#branch-and-worktree-gate-required-before-editing).
-Verify the live issue, linked PR head and available branches before using the
-snapshot's default. In the selected worktree, substitute the verified branch
-name for `{TARGET_BRANCH}` and run
-`python tools/session_preflight.py --mode issue --issue-number 45 --issue-kind enhancement --slug smartmapper-function-mapping-script --target-branch {TARGET_BRANCH}`.
 
 ## Goal
 

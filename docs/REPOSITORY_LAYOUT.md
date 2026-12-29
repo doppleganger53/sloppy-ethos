@@ -23,7 +23,7 @@ This document explains the purpose of the top-level folders and key root files i
 - Build, packaging, and deployment tooling.
 - Key scripts:
   - `tools/build.py`: canonical cross-platform build/deploy entrypoint.
-  - `tools/create_todo_issues.py`: utility to create TODO-tracking GitHub issues.
+  - [Release tools](RELEASE.md) for gate issues, public ZIPs and release notes.
   - `tools/deploy.config.example.json`: template for local simulator-path config.
   - `tools/config/stylua.toml`: Lua formatting configuration for StyLua workflows.
   - [WebSimulator harness](../tools/sim/harness/README.md) for runtime downloads, startup checks and GUI previews.
@@ -41,7 +41,7 @@ This document explains the purpose of the top-level folders and key root files i
 - Key areas:
   - `tests/test_build_py.py`: behavior tests for `tools/build.py`.
   - `tests/test_docs_commands.py`: verifies documented commands remain valid/safely marked manual.
-  - `tests/test_docs_contracts.py`: enforces documentation consistency and required references.
+  - `tests/test_docs_contracts.py`: checks links, command targets and script download URLs.
 
 ### `scripts/{ProjectName}/tests/`
 
@@ -55,26 +55,25 @@ This document explains the purpose of the top-level folders and key root files i
 ### `docs/`
 
 - Contributor/developer-facing documentation.
-- Primary guide: `docs/DEVELOPMENT.md`.
+- [Development](DEVELOPMENT.md), [first widget](FIRST_WIDGET.md) and [releases](RELEASE.md).
+- [ETHOS runtime notes](EthosPlatform.md) and [SensorList behavior](SensorList.md).
 - Ethos `26.1` baseline:
   [docs/ETHOS_26_1_COMPATIBILITY.md](ETHOS_26_1_COMPATIBILITY.md).
-- Standalone [ETHOS model inspector implementation reference](ETHOS_MODEL_INSPECTOR.md).
+- Legacy [standalone Inspector reference](ETHOS_MODEL_INSPECTOR.md). New model work belongs in [RustyLogExplorer](https://github.com/doppleganger53/RustyLogExplorer).
 - SensorList architecture reference: `docs/SensorList/SENSORLIST_ARCHITECTURE.md`.
 - This file (`docs/REPOSITORY_LAYOUT.md`) documents repository structure and root artifacts.
 
 ### `deslopification/`
 
-- Project memory and prompt artifacts that preserve implementation context.
-- Subfolders:
-  - `deslopification/memory/`: session notes, handoffs, and project-specific operating context.
-  - `deslopification/prompts/`: source prompts and roadmap prompt variants.
+The [frozen archive](../deslopification/memory/README.md) and historical
+prompts preserve earlier decisions. Use live issues and PRs for current work.
 
 ## Root Artifacts
 
 - `README.md`: user-facing entrypoint with quick-start and collaboration links.
 - `CONTRIBUTING.md`: contributor workflow and coding guidance.
 - `AGENTS.md`: coding-agent operating instructions for this repository.
-- `TODO.md`: current backlog and follow-up actions.
+- `TODO.md`: early ideas. Check [GitHub Issues](https://github.com/doppleganger53/sloppy-ethos/issues) for current status.
 - `VERSION`: repository version source of truth.
 - `LICENSE`: project license (GPLv3).
 - `requirements/dev.txt`: Python test dependencies.

@@ -1,8 +1,7 @@
-# Current-State Index
+# Historical index
 
-Use this index when prior decisions or unresolved work affect the task. Read
-only the relevant reference or matching catalog note, and verify facts that can
-drift against source, current versions, and runtime evidence.
+This [frozen archive](README.md) reflects a previous state of the project.
+Use [AGENTS.md](../../AGENTS.md) for current guidance.
 
 | Task needs | Read |
 | --- | --- |
@@ -16,7 +15,7 @@ drift against source, current versions, and runtime evidence.
 | SensorList behavior | [SensorList reference](notes/reference/sensorlist/SensorList.md) |
 | Script-specific behavior or version | The affected script's README and VERSION in scripts/ |
 | Prior decisions or unresolved handoff | Search [CATALOG.md](CATALOG.md) by Scope, Concern, and topic |
-| Note placement and catalog maintenance | [Memory guide](README.md) |
+| Archive status | [Archive guide](README.md) |
 | The previous state snapshot | [July 17 archive](notes/reference/memory/CURRENT_STATE_2026-07-17_ARCHIVE.md) |
 
 Use dated notes as evidence rather than instructions to replay. In particular,
