@@ -2,21 +2,16 @@
 
 const assert = require('node:assert/strict');
 const { execFileSync, fork } = require('node:child_process');
+const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
-const {
-  resolveRuntime,
-  checkModel,
-  changedRanges,
-} = require(path.join(REPO_ROOT, 'model-inspector', 'simulator', 'runtime.cjs'));
-
 const SCRIPT_DIR = path.join(REPO_ROOT, 'scripts', 'SportIdRepair');
 const MAIN_LUA_PATH = path.join(SCRIPT_DIR, 'main.lua');
 const ICON_PNG_PATH = path.join(SCRIPT_DIR, 'sport_id_repair.png');
-const FIXTURES_DIR = path.join(REPO_ROOT, 'model-inspector', 'fixtures');
+const FIXTURES_DIR = path.join(__dirname, 'fixtures');
 
 const OPEN_FIRST_TOOL = [['tap', 706, 391], ['tap', 520, 444], ['nextPage'], ['tap', 306, 168]];
 
@@ -72,6 +67,40 @@ function findRuntimeDir(explicitDir) {
     }
   }
   return null;
+}
+
+function verifyRuntime(directory) {
+  const jsFile = path.resolve(directory, 'X20PROAW_FCC.js');
+  const wasmFile = path.resolve(directory, 'X20PROAW_FCC.wasm');
+  const sha256 = (file) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  assert.equal(sha256(jsFile), 'cbcc6a04ea0fbab56c7d19f8637d7f3fb95b0a99d25e9a2ffe5228ae9060e77d',
+    'Expected X20 Pro AW FCC 1.6.8 JavaScript');
+  assert.equal(sha256(wasmFile), 'a81ceb4de5c282a60da708986d6dd4c2afcf4871d848e75ac4f3eaa2562826ea',
+    'Expected X20 Pro AW FCC 1.6.8 WebAssembly');
+  return { jsFile, release: '1.6.8', revision: 'a6b30b5e' };
+}
+
+function assertValidSave(saved) {
+  assert.ok(saved.length >= 16, 'Truncated model header');
+  assert.equal(saved.toString('latin1', 0, 4), 'FRSK');
+  assert.deepEqual([...saved.subarray(4, 8)], [1, 0, 1, 37], 'Expected model format 0.1.37');
+  assert.equal(saved.readUInt32LE(8), saved.length - 16, 'Incorrect payload length');
+  assert.equal(saved.readUInt16LE(12), 0x1381, 'Expected X20 Pro AW board');
+
+  // CRC-16/XMODEM covers the payload, including the runtime counter.
+  let crc = 0;
+  for (const byte of saved.subarray(16)) {
+    crc ^= byte << 8;
+    for (let bit = 0; bit < 8; bit++) {
+      crc = ((crc << 1) ^ (crc & 0x8000 ? 0x1021 : 0)) & 0xffff;
+    }
+  }
+  assert.equal(saved.readUInt16LE(14), crc, 'Invalid saved model checksum');
+}
+
+function changedOffsets(expected, saved) {
+  assert.equal(saved.length, expected.length);
+  return [...expected.keys()].filter((offset) => expected[offset] !== saved[offset]);
 }
 
 async function until(check, message) {
@@ -169,7 +198,7 @@ async function executeWorker({ runtime, input, driverLua }) {
   );
 
   const saved = Buffer.from(firmware.FS.readFile(modelPath));
-  checkModel(saved, runtime.outputFormat);
+  assertValidSave(saved);
   return {
     saved,
     fx: logs.filter((line) => line.startsWith('FX\t')).map((line) => line.slice(3).split('\t')),
@@ -282,12 +311,8 @@ async function runSuite(runtime) {
   end
 `),
   });
-  const throttleDiffs = changedRanges(throttleAfter, throttleRes.saved);
-  // Only header CRC (14..16) and trailing runtime counter (607..608) may differ.
-  assert.deepEqual(throttleDiffs, [
-    { start: 14, end: 16 },
-    { start: 607, end: 608 },
-  ]);
+  // Only the header CRC and trailing runtime counter differ.
+  assert.deepEqual(changedOffsets(throttleAfter, throttleRes.saved), [14, 15, 607]);
 
   // Case 3: Downstream reference preservation + persistence reload on layout-references.bin
   const layoutBefore = fs.readFileSync(path.join(FIXTURES_DIR, 'layout-references.bin'));
@@ -299,13 +324,8 @@ async function runSuite(runtime) {
   assert(res.ok and res.changed, "expected layout slot 1 repair success")
 `),
   });
-  const layoutDiffs = changedRanges(layoutBefore, layoutRes.saved);
-  // Only header CRC (14..16), slot 1 physId+appId (421..423), and runtime counter (546..547) may differ.
-  assert.deepEqual(layoutDiffs, [
-    { start: 14, end: 16 },
-    { start: 421, end: 423 },
-    { start: 546, end: 547 },
-  ]);
+  // The CRC, slot 1 physical and application IDs, and runtime counter change.
+  assert.deepEqual(changedOffsets(layoutBefore, layoutRes.saved), [14, 15, 421, 422, 546]);
   assert.equal(layoutRes.saved[421], 5);
   assert.equal(layoutRes.saved.readUInt16LE(422), 0x6803);
 
@@ -387,7 +407,7 @@ async function main() {
     console.error('ETHOS 1.6.8 X20PROAW-FCC WebSimulator runtime not found.');
     process.exit(2);
   }
-  const runtime = resolveRuntime(runtimeDir);
+  const runtime = verifyRuntime(runtimeDir);
   const summary = await runSuite(runtime);
   console.log(JSON.stringify(summary));
   process.exit(0);

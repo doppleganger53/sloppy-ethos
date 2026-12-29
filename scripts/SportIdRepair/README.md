@@ -39,7 +39,11 @@ Install the generated `dist/SportIdRepair-0.1.0.zip` onto the radio or Ethos Sui
 
 ### Verified on Headless ETHOS 1.6.8 WebSimulator (`X20PROAW-FCC`, `a6b30b5e`, format `0.1.37`)
 
-- Direct system tool launch on a 96-sensor model (`model-inspector/fixtures/xact-matrix.bin`) succeeds without Lua instruction-limit errors.
+The source checkout includes eight synthetic models under `scripts/SportIdRepair/tests/fixtures/`.
+The [original fixture manifest](https://github.com/doppleganger53/sloppy-ethos/blob/8272e8129a6848305845c37584cde3f63ed8ac7e/model-inspector/fixtures/manifest.json)
+records how the simulator generated them. The install ZIP excludes these test files.
+
+- Direct system tool launch on a 96-sensor model (`xact-matrix.bin`) succeeds without Lua instruction-limit errors.
 - Mixed-variant enumeration accurately separates `S.Port`, `DIY`, and `Calculated` slots (`mixed-telemetry-before.bin`, `calculated-consumption.bin`).
 - In-place repair of `throttle-before.bin` slots `0..3` (`6803` -> `6802`) matches `throttle-after.bin` byte-for-byte apart from header CRC (`14..16`) and the runtime counter byte (`607..608`).
 - In-place repair of `layout-references.bin` slot `1` (`04/6802` -> `05/6803`) modifies only the 2 ID bytes (`421..423`), header CRC (`14..16`), and runtime counter (`546..547`), and survives reload into a fresh 1.6.8 simulator boot while keeping Timer 0's `startCondition()` bound to slot `1`.

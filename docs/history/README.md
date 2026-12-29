@@ -13,7 +13,7 @@ reflect the date of each note. For current instructions, use the
 | [Radio tools](radio-tools/) | ethos_events, SmartMapper and S.Port ID repair |
 | [WebSimulator](websimulator/) | Runtime caching, rendering, staging and startup failures |
 | [Build and tests](build-and-tests/) | Packaging, simulator deployment and test isolation |
-| [Standalone Model Inspector](model-inspector/) | Format evidence, fixtures, dependencies and desktop design |
+| [Standalone Model Inspector history](https://github.com/doppleganger53/sloppy-ethos/tree/7b7b1e6303dde08e41e2d4405cd0c8e1530cd222/docs/history/model-inspector) | Format evidence, fixtures, dependencies and desktop design before [migration](../ETHOS_MODEL_INSPECTOR.md) |
 
 See the [ETHOS runtime notes](../EthosPlatform.md) and
 [SensorList guide](../SensorList.md) for current behavior. New decoder and Model

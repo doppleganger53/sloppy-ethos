@@ -1,8 +1,7 @@
 # Release a script or repository bundle
 
 Local preparation is offline. Push, merge, tag and publish only when authorized
-for those actions. The [standalone Inspector](../model-inspector/README.md)
-has a separate Windows release process.
+for those actions.
 
 ## Scope and versions
 
