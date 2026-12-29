@@ -76,12 +76,23 @@ The first command checks startup. The second checks behavior and screenshots
 for one target. Run `python -m tools.sim.lab` for the full [lab matrix](../tools/sim/lab/README.md).
 Use the [26.1 baseline](ETHOS_26_1_COMPATIBILITY.md) for version-specific
 evidence and the [SensorList guide](SensorList.md) for script-specific checks.
-Keep cached runtimes, logs, screenshots and generated reports local.
+Keep cached runtimes, logs and generated reports local. When contributing a
+new script, [add a lab scenario and reviewed synthetic baselines](../tools/sim/lab/README.md#add-a-case-or-approve-a-change)
+for every pinned radio and firmware combination. CI discovers each script
+entry point automatically. Commit only the approved screenshots from the report.
 
 ## Configuring simulator path
 
-Only for a requested update to a named ETHOS Suite profile, copy
-`tools/deploy.config.example.json` to the ignored `tools/deploy.config.json`.
+**BoundryMap `--deploy` can erase saved boundaries even without `--clean`.**
+Staging removes the installed `assets/maps/` directory, including
+`*.boundries.json` files, then copies only the maps and sidecars available
+in the checkout. An empty checkout map folder can leave the profile with no
+maps ([#166](https://github.com/doppleganger53/sloppy-ethos/issues/166)).
+Prefer a fresh WebSimulator run. Before an authorized BoundryMap deployment,
+back up the entire installed maps folder outside the profile and build output.
+
+Only deploy when asked to update a named ETHOS Suite profile. If the ignored
+`tools/deploy.config.json` is missing, copy `tools/deploy.config.example.json` to it.
 Set `ETHOS_SIM_PATHS` to an array of entries with `radio` and `path`.
 Without `--sim-radio` the builder needs exactly one entry with `"default": true`.
 
@@ -99,9 +110,11 @@ counterpart. Bytecode for a deleted source can survive deployment.
 - If a copy fails, check for files locked by Suite or the simulator and confirm
   the current account can write to the selected directory. Close the application
   holding the lock before retrying an authorized deployment.
-- **`--clean` removes installed files and build outputs.** Use it only when
-  cleanup is authorized. Neither deployment nor cleanup is needed for the
-  isolated WebSimulator.
+- **`--clean` empties the entire `dist/` or `--out-dir` directory**, including
+  unrelated files and subdirectories. It also deletes the installed script
+  directory and manifest targets. Verify both destinations and preserve any
+  needed files before an authorized cleanup. The isolated WebSimulator needs
+  neither deployment nor cleanup.
 
 ## Packaging behavior
 

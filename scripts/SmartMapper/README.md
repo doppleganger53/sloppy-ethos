@@ -1,9 +1,9 @@
 # SmartMapper
 
-SmartMapper is currently an Ethos `26.1` API validation probe for issue
-[#83](https://github.com/doppleganger53/sloppy-ethos/issues/83), before the
-full function-mapping feature in issue
-[#45](https://github.com/doppleganger53/sloppy-ethos/issues/45) resumes.
+The script on `main` is the API probe from [#83](https://github.com/doppleganger53/sloppy-ethos/issues/83).
+The [ETHOS 26.1 simulator results](https://github.com/doppleganger53/sloppy-ethos/issues/45#issuecomment-4413496187)
+confirmed source enumeration with numeric category constants.
+[PR #98](https://github.com/doppleganger53/sloppy-ethos/pull/98) proposes the separate mapping widget.
 
 ## Current Behavior
 

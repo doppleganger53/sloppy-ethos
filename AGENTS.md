@@ -32,7 +32,8 @@ Combine applicable rows. Run `python -m pytest -q` for broad changes.
 | Work | Required evidence |
 | --- | --- |
 | Guidance or docs | Follow changed instructions and run the [documentation checks](docs/DEVELOPMENT.md#running-the-python-tests). |
-| ETHOS Lua | Run `luac -p` and `stylua --check --config-path tools/config/stylua.toml` on each changed file, then script-local tests. Check behavior with the [harness](tools/sim/harness/README.md) (`tools/sim/harness/run.py`) or [lab](tools/sim/lab/README.md) (`python -m tools.sim.lab`). |
+| ETHOS Lua | Run `luac -p` and `stylua --check --config-path tools/config/stylua.toml` on each changed file, then script-local tests. Verify changed behavior with a [preview](tools/sim/harness/README.md) (`tools/sim/harness/run.py`) or the [lab](tools/sim/lab/README.md) (`python -m tools.sim.lab`). |
+| New script PR | Add a [lab scenario and reviewed synthetic baselines](tools/sim/lab/README.md#add-a-case-or-approve-a-change) for every pinned target. |
 | Legacy Inspector maintenance | Preserve originals and unsupported fields. Run [fixture tests](model-inspector/README.md#build-and-verify-from-source). For Windows UI or packaging changes, also build the ZIP and run both packaged smoke checks. |
 | Build, simulator or workflow tools | Test affected operations, including refused writes and successful cases on disposable data. |
 | Packaging or release | Inspect the ZIP, e.g. after `python tools/build.py --project SensorList --dist`. For public artifacts follow the [release runbook](docs/RELEASE.md). |

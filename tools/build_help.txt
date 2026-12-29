@@ -6,7 +6,11 @@ USAGE
 PRIMARY ACTIONS
   --dist                 Build install ZIP(s) in dist/.
   --deploy               Deploy scripts/{ProjectName} and optional manifest-declared radio files to the simulator path.
-  --clean                Remove deployed scripts/{ProjectName}, manifest-declared radio files, and clear dist/ (or --out-dir) artifacts.
+  --clean                Remove the deployed project and manifest targets. Empty ALL of dist/ or --out-dir, including unrelated files.
+
+  WARNING  BoundryMap --deploy can erase installed maps and saved boundaries
+           even without --clean or incoming maps. Back up the installed maps
+           folder outside the simulator profile and output directory first.
 
 COMMON OPTIONS
   --project, -p NAME     Project folder under scripts/. Repeat for multi-project dist bundles.

@@ -36,8 +36,8 @@ during [retirement](https://github.com/doppleganger53/sloppy-ethos/issues/164).
 - `SensorList` (released): active and tracked in the published release list.
 - `BoundryMap` (released): active and tracked in the published release list;
   release `0.2.0` is validated on Ethos 1.6.6.
-- `SmartMapper` (in progress): active, implemented for issue [#45](https://github.com/doppleganger53/sloppy-ethos/issues/45),
-  but not yet part of the published script release list.
+- `SmartMapper` (unreleased): `main` includes the [API probe](scripts/SmartMapper/README.md).
+  [PR #98](https://github.com/doppleganger53/sloppy-ethos/pull/98) proposes the mapping widget for [#45](https://github.com/doppleganger53/sloppy-ethos/issues/45).
 - `SportIdRepair` (in progress): ETHOS `1.6.8` on-radio S.Port ID repair system tool for issue [#139](https://github.com/doppleganger53/sloppy-ethos/issues/139),
   verified on WebSimulator `1.6.8`, pending physical hardware check and not yet part of the published script release list.
 - `ethos_events` (released): active utility script with a published release asset.
@@ -72,8 +72,9 @@ python tools/build.py --help
 ```
 
 - To install, import the generated ZIP in ETHOS Suite and sync to your radio.
-- Packaging leaves Suite and the radio alone. To deliberately update a named
-  Suite installation later, see [Development](docs/DEVELOPMENT.md#configuring-simulator-path).
+- Packaging leaves Suite and the radio alone. Before updating a named Suite
+  installation, read the [deployment and cleanup warnings](docs/DEVELOPMENT.md#configuring-simulator-path).
+  BoundryMap `--deploy` can erase existing maps and saved boundaries.
 - Single-script package version is read from `scripts/{ProjectName}/VERSION`; ZIP name format is `dist/{ProjectName}-{version}.zip`.
 - Multi-script dist bundles are an explicit naming exception and use the unversioned ZIP name: `dist/sloppy-ethos_scripts.zip`.
 - Projects can optionally declare extra installable files or generic asset groups in a project-local build manifest; those files are packaged into the ZIP root and are also deployed/cleaned alongside `scripts/{ProjectName}`.
@@ -123,10 +124,9 @@ public ZIP preparation and publication. Find published notes and assets in
   install Lua tooling and verify `luac` resolves in your shell.
 - `Simulator path not configured.`:
   configure `ETHOS_SIM_PATHS` in `tools/deploy.config.json` and set one default entry.
-- Deploy fails with permission denied:
-  close Ethos Suite, then retry deployment from a shell with write access.
-- Stale simulator behavior after script changes:
-  remove cached `main.luac`, reinstall widget, then reset Ethos Info errors.
+- For permission errors or stale simulator behavior, follow the
+  [Suite troubleshooting steps](docs/DEVELOPMENT.md#configuring-simulator-path)
+  before retrying deployment.
 - WebSimulator harness reports `missing_runtime`:
   run `python tools/sim/harness/run.py download --radio X20RS-FCC --ethos-version latest-26.1`, then retry the headless command.
 
@@ -134,7 +134,7 @@ public ZIP preparation and publication. Find published notes and assets in
 
 ### sloppy-ethos
 
-- Script idea: smart switch map that pre-populates mapped switches and identifies unused switches
+- Track [SmartMapper](https://github.com/doppleganger53/sloppy-ethos/issues/45) for function assignments and unused switches.
 - optimize agentic and human workflows in the repo
 
 ### SensorList

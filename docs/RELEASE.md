@@ -69,8 +69,9 @@ only inherit script gates explicitly in scope.
    collision or lookup failure.
 2. Review the candidate and merge its PR into the release project's `main`.
    Use `gh pr view` with the explicit repository to confirm the merged state,
-   base, reviewed head repository, branch and SHA. Record `mergeCommit.oid`.
-   Fetch the release project's `main` and verify that SHA is an ancestor
+   base, reviewed head repository, branch and SHA. Record `headRefOid` for
+   branch cleanup and `mergeCommit.oid` for the release.
+   Fetch the release project's `main` and verify that the merge SHA is an ancestor
    with `git merge-base --is-ancestor`.
 3. In a clean detached worktree at that exact merge SHA, repeat preparation
    and review the final receipt and notes. Compare the ZIP's SHA-256 to the
@@ -82,5 +83,14 @@ only inherit script gates explicitly in scope.
    in a fresh directory and compare the downloaded SHA-256 with the receipt.
 5. Record the URL, source SHA, checks and digest. Only after a match,
    update the [script download list](../README.md#download-latest-script-releases)
-   for a published stable script. Before any branch cleanup, verify ownership
-   and that the branch still points to the reviewed head.
+   for a published stable script.
+
+For separately authorized branch cleanup, verify ownership. Set `$headRemote`
+to the PR head repository's Git remote and `$headBranch` to its branch name.
+Use the full reviewed `headRefOid` from step 2 as `$reviewedHeadSha`. The
+explicit lease protects later pushes. If it fails, stop and review the new commits.
+
+```powershell
+$ref = "refs/heads/$headBranch"
+git push "--force-with-lease=${ref}:$reviewedHeadSha" $headRemote ":${ref}"
+```

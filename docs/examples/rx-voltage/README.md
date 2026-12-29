@@ -18,6 +18,11 @@ The Lua fixture runs the widget's registered callbacks with supplied readings;
 it checks the font, a missing source, 5.2 volts, zero volts and a lost signal.
 The ZIP is **dist/RxVoltage-0.1.0.zip**. No Suite configuration is needed.
 
+Keep this sample on your local branch. Copying it into `scripts/` also adds it
+to the lab matrix, so the full pytest suite expects reviewed screenshots.
+To contribute a new widget, [add a scenario and baselines](../../../tools/sim/lab/README.md#add-a-case-or-approve-a-change)
+for all pinned targets first.
+
 To preview it on **X20RS-FCC / 1.6.6**, use a fresh path for each run.
 The harness downloads the public radio runtime on first use.
 

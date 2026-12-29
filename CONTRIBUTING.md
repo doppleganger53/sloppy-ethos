@@ -23,12 +23,15 @@ review it.” The draft stays local. You decide whether to paste the idea into a
 3. Use the [validation matrix](AGENTS.md#validation-matrix). For a widget,
    try a realistic reading and a missing source. Keep private maps, backups,
    personal paths and local simulator settings out of the changes and reports.
+   For a new script PR, [add a lab scenario and reviewed synthetic screenshots](tools/sim/lab/README.md#add-a-case-or-approve-a-change)
+   for every pinned target. Personal previews can use the harness alone.
 4. Draft the [PR description](.github/PULL_REQUEST_TEMPLATE.md). Include repeatable
    steps, what you observed, and anything that still needs simulator or radio testing.
 5. When ready to share, push your branch to your fork. On GitHub choose
    **New pull request → compare across forks** with the project's `main` as
    base and your branch as head. Link related issues. Use `Closes #29` for a
-   resolution or `Refs #29` for partial work.
+   resolution or `Refs #29` for partial work. Leave the issue open during
+   review. Let GitHub close resolved issues when the PR merges.
 
 Maintainers handle review, merging and [publication](docs/RELEASE.md).
 Only link script downloads after verifying the published asset.

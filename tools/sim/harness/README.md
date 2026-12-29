@@ -20,9 +20,11 @@ python tools/sim/harness/run.py gui --project SensorList --project BoundryMap --
 
 Without `--persist-dir`, both modes use `persist/` inside the run directory;
 the default run directory is new for each invocation. Use an empty directory
-for an explicit scratch path: existing files there are included in the run
-and staged scripts can overwrite files of the same name. Neither mode needs a
-Suite profile, connected radio or deployment config. The JSON result names
+for an explicit scratch path. Staging can overwrite existing files or remove
+entire asset directories, including BoundryMap's saved maps and boundaries
+([#166](https://github.com/doppleganger53/sloppy-ethos/issues/166)). Keep live
+Suite profiles out of `--persist-dir`. Neither mode needs a Suite profile,
+connected radio or deployment config. The JSON result names
 the host directories (`runDir` and `persistDir`); the runtime sees the staged
 files under `/persist/{Radio}`. Close the GUI server with Ctrl+C.
 

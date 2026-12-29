@@ -8,8 +8,10 @@ Ethos widget that lists configured sensors in a sortable table with:
 - SubID
 - optional Value
 
-Colors mark duplicate rows. Even with no highlights, two devices can still
-share a bus address. See [what the colors mean](../../docs/SensorList.md#what-the-colors-mean).
+Colors group rows with identical `PhysID`, `AppID` and `SubID` values.
+Rows with an unknown ID stay visible without a highlight. Several readings
+can come from one device. Two devices can share a bus address by mistake
+even if the list shows no duplicates.
 
 ## Current Behavior
 
@@ -20,7 +22,6 @@ share a bus address. See [what the colors mean](../../docs/SensorList.md#what-th
 - `SubID` is display-only and acts as the final tie-breaker for stable sort order.
 - `Value` is display-only and shows the best available formatted/string/numeric sensor value, falling back to `--` when unavailable.
 - With `Display Value = Yes`, visible sensor values are refreshed during `wakeup()` at roughly 5 Hz.
-- Rows share a color when all three IDs are known and match exactly.
 - Alternating row bands improve left-to-right readability across the visible columns.
 - Drag up or down on the sensor rows to scroll the list.
 - Sensor discovery uses staged background expansion after initial load so large sensor lists can populate without tripping the Ethos callback instruction budget.
@@ -51,7 +52,7 @@ $smoke = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
 python tools/sim/harness/run.py headless --suite tools/sim/harness/suites/SensorList-X20RS-FCC.json --persist-dir "$smoke"
 ```
 
-For a visible check, use the [WebSimulator GUI](../../tools/sim/harness/README.md)
+For a visible check, use the [WebSimulator GUI](https://github.com/doppleganger53/sloppy-ethos/blob/main/tools/sim/harness/README.md)
 and add SensorList to a widget area. If a task calls for updating a live Suite
 installation, verify its path in `tools/deploy.config.json` and select its
 radio explicitly, for example
@@ -59,5 +60,5 @@ radio explicitly, for example
 
 ## Lua Coverage In VS Code
 
-Follow the [LuaCov setup and commands](../../docs/DEVELOPMENT.md#lua-coverage-in-vs-code)
+Follow the [LuaCov setup and commands](https://github.com/doppleganger53/sloppy-ethos/blob/main/docs/DEVELOPMENT.md#lua-coverage-in-vs-code)
 to measure the widget and view its line coverage in Coverage Gutters.
