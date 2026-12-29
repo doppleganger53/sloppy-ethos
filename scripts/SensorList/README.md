@@ -8,8 +8,8 @@ Ethos widget that lists configured sensors in a sortable table with:
 - SubID
 - optional Value
 
-Conflicting sensors that share the same `PhysID`, `AppID`, and `SubID` are
-color-grouped to make true duplicates easier to identify.
+Colors mark duplicate rows. Even with no highlights, two devices can still
+share a bus address. See [what the colors mean](../../docs/SensorList.md#what-the-colors-mean).
 
 ## Current Behavior
 
@@ -20,9 +20,9 @@ color-grouped to make true duplicates easier to identify.
 - `SubID` is display-only and acts as the final tie-breaker for stable sort order.
 - `Value` is display-only and shows the best available formatted/string/numeric sensor value, falling back to `--` when unavailable.
 - With `Display Value = Yes`, visible sensor values are refreshed during `wakeup()` at roughly 5 Hz.
-- Duplicate `PhysID` + `AppID` + `SubID` rows are color-grouped to help identify conflicts.
+- Rows share a color when all three IDs are known and match exactly.
 - Alternating row bands improve left-to-right readability across the visible columns.
-- List navigation is manual via wheel/button/touch scrolling (no forced auto-scroll).
+- Drag up or down on the sensor rows to scroll the list.
 - Sensor discovery uses staged background expansion after initial load so large sensor lists can populate without tripping the Ethos callback instruction budget.
 - If the scan finds no sensors, the widget shows `No sensors configured.`
 - Long-press after adding or removing sensors to scan again. The widget acknowledges the request with `system.playHaptic` or, if unavailable, `system.playTone`.
@@ -59,8 +59,5 @@ radio explicitly, for example
 
 ## Lua Coverage In VS Code
 
-- Install the recommended `Coverage Gutters` extension in VS Code.
-- Install Lua coverage tooling with LuaRocks:
-  - `luarocks install luacov`
-  - `luarocks install luacov-reporter-lcov`
-- Generate coverage with `lua -lluacov scripts/SensorList/tests/lua/test_sensorlist.lua` followed by `luacov -r lcov`; Coverage Gutters can then display `coverage/lua/luacov.report.out`.
+Follow the [LuaCov setup and commands](../../docs/DEVELOPMENT.md#lua-coverage-in-vs-code)
+to measure the widget and view its line coverage in Coverage Gutters.

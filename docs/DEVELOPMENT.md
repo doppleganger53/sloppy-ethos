@@ -87,9 +87,21 @@ Without `--sim-radio` the builder needs exactly one entry with `"default": true`
 
 Verify the destination in the config file first. The command
 `python tools/build.py --project SensorList --deploy --sim-radio X20RS`
-installs files directly. **`--clean` removes installed files and build
-outputs.** Neither operation is needed for the WebSimulator. For stale Suite
-behavior, check for cached compiled Lua and reset ETHOS Info between runs.
+copies into the existing installation. Renamed or removed files can linger.
+For each incoming `.lua`, the [builder](../tools/build.py) removes a matching
+`.luac` at the same relative path only if the project supplies no compiled
+counterpart. Bytecode for a deleted source can survive deployment.
+
+- If Suite shows old behavior, compare the same script, radio and firmware in
+  a [fresh WebSimulator run](#automated-websimulator-checks). Check the reported
+  persist directory. If only the existing profile fails, compare its installed
+  files with the current build and reset ETHOS Info between runs.
+- If a copy fails, check for files locked by Suite or the simulator and confirm
+  the current account can write to the selected directory. Close the application
+  holding the lock before retrying an authorized deployment.
+- **`--clean` removes installed files and build outputs.** Use it only when
+  cleanup is authorized. Neither deployment nor cleanup is needed for the
+  isolated WebSimulator.
 
 ## Packaging behavior
 
@@ -107,10 +119,26 @@ for releases.
 
 ## Lua coverage in VS Code
 
-Install Coverage Gutters. Run `luarocks install luacov` and
-`luarocks install luacov-reporter-lcov`. Run
-`lua -lluacov scripts/SensorList/tests/lua/test_sensorlist.lua` followed by
-`luacov -r lcov`. The workspace reads reports in `coverage/lua/`.
+The [pytest wrapper](../scripts/SensorList/tests/test_sensorlist_widget.py)
+runs Lua in a separate process. Python coverage measures the wrapper but
+cannot count executed Lua lines. Load LuaCov in the Lua process to measure
+the widget. The [LuaCov configuration](../.luacov) currently includes only
+`scripts/SensorList/main.lua`.
+
+Install the tools for the Lua interpreter on PATH. LuaFileSystem supplies
+`lfs` for the enabled `includeuntestedfiles` option. If LuaRocks builds it
+from source, its configured C compiler and matching Lua headers must be available.
+
+```powershell
+luarocks install luafilesystem
+luarocks install luacov
+luarocks install luacov-reporter-lcov
+lua -lluacov scripts/SensorList/tests/lua/test_sensorlist.lua
+luacov -r lcov
+```
+
+Check that `coverage/lua/luacov.report.out` contains an `SF:` entry for
+SensorList and nonzero line hits. Coverage Gutters displays the report in VS Code.
 
 See the [build tooling decision](decisions/ISSUE-022-doit-migration-evaluation.md)
 for the choice of `tools/build.py`.

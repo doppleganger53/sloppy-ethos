@@ -8,18 +8,28 @@ The [26.1 baseline](ETHOS_26_1_COMPATIBILITY.md) covers one firmware line.
 
 ## Callbacks and sources
 
-- Register a widget with `system.registerWidget` in `init` and return
-  `{ init = init }`. For a passive display, start with `create` and `paint`.
-  Use `wakeup` to refresh changing data. See the [RX Voltage example](examples/rx-voltage/README.md).
-- For input, verify the callback signature for the target. For example,
-  FrSky's [26.1.0 RSSI widget](https://github.com/FrSkyRC/ETHOS-Feedback-Community/blob/26.1.0/lua/examples/widget-rssi/main.lua)
-  checks both event category and value. Consume handled events and let
-  unrelated input reach ETHOS. Try both with the widget focused.
-- Guard both member lookup and invocation with `pcall` when probing sensor or
-  source handles. A field in the simulator may be a method such as
+Register the widget with `system.registerWidget` in `init` and return
+`{ init = init }`. Check callback names against the target's ETHOS Lua reference.
+Don't assume OpenTX or EdgeTX callbacks such as `refresh` or `background` apply.
+The examples below use [ETHOS 26.1.0](https://github.com/FrSkyRC/ETHOS-Feedback-Community/releases/download/26.1.0/lua-doc.zip)
+at [revision 3c4b4cca](https://github.com/FrSkyRC/ETHOS-Feedback-Community/tree/3c4b4cca8997af28d00bba62ebbd05ee27fb2047).
+
+- **Passive display.** Create instance state in `create` and draw in `paint`.
+  For changing data, use `wakeup` to detect changes and call `lcd.invalidate()`.
+  Omit `event` when no input is needed. Change a reading and verify the widget
+  repaints without a tap or key press. See FrSky's [FLVSS widget](https://github.com/FrSkyRC/ETHOS-Feedback-Community/blob/26.1.0/lua/examples/widget-flvss/main.lua)
+  and the [RX Voltage example](examples/rx-voltage/README.md).
+- **Input.** In `event(widget, category, value, x, y)`, match both category
+  and value. FrSky's [RSSI widget](https://github.com/FrSkyRC/ETHOS-Feedback-Community/blob/26.1.0/lua/examples/widget-rssi/main.lua)
+  pairs `EVT_KEY` with `KEY_ENTER_LONG`. Return `true` for consumed events and
+  `false` for unrelated input so ETHOS can handle it.
+  For wheel input, focus the widget on the target radio and firmware. Check the
+  events and visible response in both directions, then verify RTN/EXIT still works.
+- **Sources.** Handle both Lua tables and userdata. Guard member lookup and
+  invocation separately with `pcall`. A field in the simulator may be a method such as
   `source:subId()` on a radio. Handle missing callback arguments and surface
   unexpected failures in the log. See [SensorList](SensorList.md).
-- Queue refreshes from touch handlers. Split discovery into bounded chunks
+- **Callback budget.** Queue refreshes from touch handlers. Split discovery into bounded chunks
   across ticks to stay within the callback instruction budget. Cache results
   so painting a frame doesn't rescan all sources.
 

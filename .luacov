@@ -3,7 +3,7 @@ return {
   reportfile = "coverage/lua/luacov.report.out",
   includeuntestedfiles = true,
   include = {
-    "scripts/SensorList/main.lua",
+    "^scripts/SensorList/main$", -- LuaCov strips the .lua extension before matching.
   },
   exclude = {
     "tests/",
