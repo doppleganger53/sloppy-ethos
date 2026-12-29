@@ -5,6 +5,10 @@
 You can experiment in your own copy for as long as you like. If you want to
 share something, choose the route that fits.
 
+For desktop model inspection, ETHOS decoding or telemetry log analysis,
+open an issue in [RustyLogExplorer](https://github.com/doppleganger53/RustyLogExplorer/issues).
+On-radio tools such as [SportIdRepair](scripts/SportIdRepair/README.md) stay here.
+
 - **Suggest an idea.** Start a local draft using the [idea template](.github/ISSUE_TEMPLATE/enhancement.md). Describe what you want to see or do on the radio and how you would tell it worked. For example, “On my X20S, I want to see receiver voltage from across the bench. When the receiver is off, I'd expect a dash. I don't know my ETHOS version.”
 - **Try a widget and report back.** Fill in the [radio test report](.github/ISSUE_TEMPLATE/radio_test.md) with the steps you tried and what you saw. Both a successful check and a surprise help. If you share it, paste the report on the issue or pull request where the test was requested. For a standalone observation, choose **Radio test** under **Issues → New issue**.
 - **Share an implementation.** Start with the [code contribution workflow](#workflow). A pull request (PR) lets a maintainer review a change from your own copy of the project.

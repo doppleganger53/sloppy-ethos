@@ -59,7 +59,7 @@ This document explains the purpose of the top-level folders and key root files i
 - [ETHOS runtime notes](EthosPlatform.md) and [SensorList behavior](SensorList.md).
 - Ethos `26.1` baseline:
   [docs/ETHOS_26_1_COMPATIBILITY.md](ETHOS_26_1_COMPATIBILITY.md).
-- Legacy [standalone Inspector reference](ETHOS_MODEL_INSPECTOR.md). New model work belongs in [RustyLogExplorer](https://github.com/doppleganger53/RustyLogExplorer).
+- [Model Inspector migration guide](ETHOS_MODEL_INSPECTOR.md) for RustyLogExplorer and historical CLI users.
 - SensorList architecture reference: `docs/SensorList/SENSORLIST_ARCHITECTURE.md`.
 - [Technical history](history/README.md) groups dated implementation notes and firmware evidence by topic.
 

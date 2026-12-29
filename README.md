@@ -26,10 +26,10 @@ layout warnings and simulator logs.
 Ethos Lua script workspace. Current active script directories include
 `SensorList`, `BoundryMap`, `SmartMapper`, `SportIdRepair`, and `ethos_events`.
 
-For desktop telemetry logs and new ETHOS model work, see
-[RustyLogExplorer](https://github.com/doppleganger53/RustyLogExplorer).
-The [standalone Inspector guide](model-inspector/README.md) remains available
-during [retirement](https://github.com/doppleganger53/sloppy-ethos/issues/164).
+For desktop telemetry logs and model backups, [download RustyLogExplorer](https://github.com/doppleganger53/RustyLogExplorer/releases/latest)
+and open **Models**. The standalone ETHOS Model Inspector has retired.
+See the [migration guide](docs/ETHOS_MODEL_INSPECTOR.md) for historical
+downloads, command-line tools and graph export.
 
 ## Script Inventory and 26.1 Compatibility Status
 

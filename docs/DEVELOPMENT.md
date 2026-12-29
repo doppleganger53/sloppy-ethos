@@ -26,9 +26,9 @@ and use a merge commit for release preparation or when history matters.
 Keep reference checkouts read-only unless asked to update them. Before adapting
 material, verify its license and record the source, revision and attribution.
 Use [RustyLogExplorer](https://github.com/doppleganger53/RustyLogExplorer)
-for telemetry logs, Model Explorer and new ETHOS decoder work. The
-[standalone Inspector guide](../model-inspector/README.md) covers maintenance
-during [retirement](https://github.com/doppleganger53/sloppy-ethos/issues/164).
+for telemetry logs, Model Explorer and ETHOS decoder work. See the
+[Inspector migration guide](ETHOS_MODEL_INSPECTOR.md) for the historical
+source, CLI and comparison results.
 
 ## Core commands
 
