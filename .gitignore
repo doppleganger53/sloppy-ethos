@@ -19,4 +19,4 @@ coverage/lua/luacov.report.out
 /referenceProjects/*
 /deslopification/memory/temp/
 
-model-inspector\test-output
+model-inspector/test-output/
