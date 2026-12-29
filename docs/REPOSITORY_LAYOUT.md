@@ -61,12 +61,7 @@ This document explains the purpose of the top-level folders and key root files i
   [docs/ETHOS_26_1_COMPATIBILITY.md](ETHOS_26_1_COMPATIBILITY.md).
 - Legacy [standalone Inspector reference](ETHOS_MODEL_INSPECTOR.md). New model work belongs in [RustyLogExplorer](https://github.com/doppleganger53/RustyLogExplorer).
 - SensorList architecture reference: `docs/SensorList/SENSORLIST_ARCHITECTURE.md`.
-- This file (`docs/REPOSITORY_LAYOUT.md`) documents repository structure and root artifacts.
-
-### `deslopification/`
-
-The [frozen archive](../deslopification/memory/README.md) and historical
-prompts preserve earlier decisions. Use live issues and PRs for current work.
+- [Technical history](history/README.md) groups dated implementation notes and firmware evidence by topic.
 
 ## Root Artifacts
 

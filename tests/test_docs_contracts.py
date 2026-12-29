@@ -31,7 +31,8 @@ def check_links(path: Path):
             assert unquote(url.fragment) in anchors, f"Missing section in {path}: {target}"
 
 
-@pytest.mark.parametrize("path", DOC_FILES)
+# Historical commands describe old revisions. Only check their links.
+@pytest.mark.parametrize("path", [*DOC_FILES, *sorted((REPO_ROOT / "docs/history").rglob("*.md"))])
 def test_documented_links_and_anchors(path):
     check_links(path)
 
