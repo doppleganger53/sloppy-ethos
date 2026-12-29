@@ -17,6 +17,7 @@ __pycache__/
 coverage/lua/luacov.stats.out
 coverage/lua/luacov.report.out
 /referenceProjects/*
+# Older checkouts may still contain private scratch files here.
 /deslopification/memory/temp/
 
 model-inspector/test-output/

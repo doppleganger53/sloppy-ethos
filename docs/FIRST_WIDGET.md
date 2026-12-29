@@ -16,13 +16,13 @@ open. Add your idea in your own words.
 Read AGENTS.md in the open repository and follow it. Help me make my first
 widget in my own local copy, on a new working branch. Ask what I want to see
 or do, which radio and ETHOS version I know, and how I'll tell it works.
-Wait for my answers; “I don't know” is fine. Use the widget prompt template
-as your technical reference. Check which tools you have, find firmware-matched
+Wait for my answers. “I don't know” is fine. Use docs/EthosPlatform.md
+for callback and simulator guidance. Check which tools you have, find firmware-matched
 FrSky references, implement one small behavior, and use this repo's checks
 and packaging tools. Give me an isolated preview or a named install ZIP and
 one thing to look for. Tell me what you actually tested. If you can't do a
 step, give me just the next action, its expected result and what to send back.
-Keep this local; leave my Suite setup and radio alone.
+Keep this local. Leave my Suite setup and radio alone.
 ```
 
 **Worked example: receiver voltage**
@@ -32,8 +32,8 @@ Keep this local; leave my Suite setup and radio alone.
   read it at arm's length. The sensor is called RxBatt.”
 - **Assistant:** Create a widget called **RX Voltage**. With a sample receiver
   reading of 5.2 volts it should draw **5.2 V**; with no reading it should draw
-  a single dash (`-`). Use the [widget template](../deslopification/prompts/templates/EthosWidgetPromptTemplate.md)
-  for implementation details. Public [FrSky releases](https://github.com/FrSkyRC/ETHOS-Feedback-Community/releases)
+  a single dash (`-`). See the [runtime notes](EthosPlatform.md)
+  for callback examples. Public [FrSky releases](https://github.com/FrSkyRC/ETHOS-Feedback-Community/releases)
   list the docs and simulators by firmware; for this example use the
   [1.6.6 Lua docs](https://github.com/FrSkyRC/ETHOS-Feedback-Community/releases/download/1.6.6/lua-doc.zip)
   and the X20RS-FCC WebSimulator from [that release](https://github.com/FrSkyRC/ETHOS-Feedback-Community/releases/tag/1.6.6).

@@ -8,8 +8,10 @@ Ethos widget that lists configured sensors in a sortable table with:
 - SubID
 - optional Value
 
-Conflicting sensors that share the same `PhysID`, `AppID`, and `SubID` are
-color-grouped to make true duplicates easier to identify.
+Colors group rows with identical `PhysID`, `AppID` and `SubID` values.
+Rows with an unknown ID stay visible without a highlight. Several readings
+can come from one device. Two devices can share a bus address by mistake
+even if the list shows no duplicates.
 
 ## Current Behavior
 
@@ -20,9 +22,8 @@ color-grouped to make true duplicates easier to identify.
 - `SubID` is display-only and acts as the final tie-breaker for stable sort order.
 - `Value` is display-only and shows the best available formatted/string/numeric sensor value, falling back to `--` when unavailable.
 - With `Display Value = Yes`, visible sensor values are refreshed during `wakeup()` at roughly 5 Hz.
-- Duplicate `PhysID` + `AppID` + `SubID` rows are color-grouped to help identify conflicts.
 - Alternating row bands improve left-to-right readability across the visible columns.
-- List navigation is manual via wheel/button/touch scrolling (no forced auto-scroll).
+- Drag up or down on the sensor rows to scroll the list.
 - Sensor discovery uses staged background expansion after initial load so large sensor lists can populate without tripping the Ethos callback instruction budget.
 - If the scan finds no sensors, the widget shows `No sensors configured.`
 - Long-press after adding or removing sensors to scan again. The widget acknowledges the request with `system.playHaptic` or, if unavailable, `system.playTone`.
@@ -51,7 +52,7 @@ $smoke = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
 python tools/sim/harness/run.py headless --suite tools/sim/harness/suites/SensorList-X20RS-FCC.json --persist-dir "$smoke"
 ```
 
-For a visible check, use the [WebSimulator GUI](../../tools/sim/harness/README.md)
+For a visible check, use the [WebSimulator GUI](https://github.com/doppleganger53/sloppy-ethos/blob/main/tools/sim/harness/README.md)
 and add SensorList to a widget area. If a task calls for updating a live Suite
 installation, verify its path in `tools/deploy.config.json` and select its
 radio explicitly, for example
@@ -59,8 +60,5 @@ radio explicitly, for example
 
 ## Lua Coverage In VS Code
 
-- Install the recommended `Coverage Gutters` extension in VS Code.
-- Install Lua coverage tooling with LuaRocks:
-  - `luarocks install luacov`
-  - `luarocks install luacov-reporter-lcov`
-- Generate coverage with `lua -lluacov scripts/SensorList/tests/lua/test_sensorlist.lua` followed by `luacov -r lcov`; Coverage Gutters can then display `coverage/lua/luacov.report.out`.
+Follow the [LuaCov setup and commands](https://github.com/doppleganger53/sloppy-ethos/blob/main/docs/DEVELOPMENT.md#lua-coverage-in-vs-code)
+to measure the widget and view its line coverage in Coverage Gutters.

@@ -59,6 +59,12 @@ Maps usually identify a specific flying site. The local map folders are ignored
 by Git; do not commit personal maps, generated metadata, or boundary sidecars
 to the public repository.
 
+**Before deploying to an existing Suite simulator profile**, back up the
+installed `scripts/BoundryMap/assets/maps/` folder outside the profile and
+build output. The builder's `--deploy` option can erase maps and saved boundaries
+even without `--clean` and even if the checkout has no maps. See
+[issue #166](https://github.com/doppleganger53/sloppy-ethos/issues/166).
+
 ## Widget Settings
 
 ![BoundryMap settings screen](docs/images/boundrymap-settings.png)
